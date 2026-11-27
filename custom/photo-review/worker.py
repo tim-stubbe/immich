@@ -80,7 +80,7 @@ def classify(preview):
             "think": False,
             "format": RESULT_SCHEMA,
             "keep_alive": "45s",
-            "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 64},
+            "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 64, "num_gpu": 0},
             "messages": [
                 {"role": "user", "content": PROMPT, "images": [base64.b64encode(preview).decode("ascii")]},
             ],
