@@ -8,6 +8,7 @@ services:
     restart: unless-stopped
     labels:
       com.centurylinklabs.watchtower.enable: "false"
+    runtime: runc
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -28,6 +29,7 @@ services:
     restart: unless-stopped
     labels:
       com.centurylinklabs.watchtower.enable: "false"
+    runtime: runc
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -39,6 +41,8 @@ services:
       - /tmp:mode=1777
     environment:
       HOME: /tmp
+      NVIDIA_VISIBLE_DEVICES: void
+      CUDA_VISIBLE_DEVICES: "-1"
       OLLAMA_HOST: "0.0.0.0:11434"
       OLLAMA_MODELS: /models
       OLLAMA_NOPRUNE: "true"
