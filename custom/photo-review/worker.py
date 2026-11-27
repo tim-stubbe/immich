@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 IMMICH = "http://immich-photo-source:32283/api"
 LOCAL_OLLAMA = "http://photo-vision:11434"
 MODEL = "gemma4:12b"
+GPU_TEST = os.environ.get("PHOTO_REVIEW_GPU_TEST") == "1"
 RETRY_SECONDS = 24 * 60 * 60
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_RESPONSE = 12 * 1024 * 1024
@@ -72,6 +73,9 @@ def request(url, *, payload=None, method=None, token=None, image=False, timeout=
 
 
 def classify(preview):
+    options = {"temperature": 0, "num_ctx": 4096, "num_predict": 64}
+    if not GPU_TEST:
+        options["num_gpu"] = 0
     response = request(
         LOCAL_OLLAMA + "/api/chat",
         payload={
@@ -80,7 +84,7 @@ def classify(preview):
             "think": False,
             "format": RESULT_SCHEMA,
             "keep_alive": "45s",
-            "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 64, "num_gpu": 0},
+            "options": options,
             "messages": [
                 {"role": "user", "content": PROMPT, "images": [base64.b64encode(preview).decode("ascii")]},
             ],
@@ -94,8 +98,13 @@ def classify(preview):
 
 
 def in_window():
-    hour = datetime.now(ZoneInfo("Europe/Berlin")).hour
-    return 1 <= hour < 6
+    if GPU_TEST:
+        try:
+            return time.time() < int(Path("/status/gpu-test-deadline").read_text())
+        except (OSError, ValueError):
+            return False
+    local = datetime.now(ZoneInfo("Europe/Berlin"))
+    return 100 <= local.hour * 60 + local.minute < 360
 
 
 def ready():
