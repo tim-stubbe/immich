@@ -8,7 +8,7 @@
 
   interface Props {
     onClose: () => void;
-    info: ServerAboutResponseDto;
+    info: ServerAboutResponseDto & { buildDate?: string };
     versions: ServerVersionHistoryResponseDto[];
   }
 
