@@ -2,23 +2,29 @@
   import AppDownloadModal from '#lib/modals/AppDownloadModal.svelte';
   import ObtainiumConfigModal from '#lib/modals/ObtainiumConfigModal.svelte';
   import { Route } from '#lib/route.ts';
+  import { photoReviewLabels } from '#lib/utils/photo-review.ts';
   import { Icon, modalManager, Text } from '@immich/ui';
   import {
     mdiCellphoneArrowDownVariant,
     mdiContentDuplicate,
     mdiCrosshairsGps,
+    mdiImageSearchOutline,
     mdiImageSizeSelectLarge,
+    mdiShuffleVariant,
     mdiLinkEdit,
     mdiStateMachine,
   } from '@mdi/js';
-  import { t } from 'svelte-i18n';
+  import { locale, t } from 'svelte-i18n';
 
-  const links = [
+  const labels = $derived(photoReviewLabels($locale));
+  const links = $derived([
     { href: Route.duplicatesUtility(), icon: mdiContentDuplicate, label: $t('review_duplicates') },
     { href: Route.largeFileUtility(), icon: mdiImageSizeSelectLarge, label: $t('review_large_files') },
     { href: Route.geolocationUtility(), icon: mdiCrosshairsGps, label: $t('manage_geolocation') },
     { href: Route.workflows(), icon: mdiStateMachine, label: $t('workflows') },
-  ];
+    { href: Route.photoReviewUtility(), icon: mdiImageSearchOutline, label: labels.review },
+    { href: Route.photoReviewUtility(true), icon: mdiShuffleVariant, label: labels.random },
+  ]);
 </script>
 
 <div class="rounded-3xl border border-gray-300 pt-1 pb-6 dark:border-immich-dark-gray dark:text-white">
