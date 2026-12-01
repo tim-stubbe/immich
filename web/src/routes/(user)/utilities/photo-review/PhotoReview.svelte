@@ -12,14 +12,18 @@
     BulkIdErrorReason,
     deleteAssets,
     getAllTags,
+    getAssetInfo,
+    restoreAssets,
     searchAssets,
     searchRandom,
+    tagAssets,
     untagAssets,
     type AssetResponseDto,
     type SearchFilter,
     type TagResponseDto,
   } from '@immich/sdk';
-  import { modalManager, toastManager } from '@immich/ui';
+  import { Icon, modalManager, toastManager } from '@immich/ui';
+  import { mdiArrowLeft, mdiArrowRight, mdiBackupRestore, mdiHeart, mdiTrashCanOutline } from '@mdi/js';
   import { onMount } from 'svelte';
   import { locale, t } from 'svelte-i18n';
 
@@ -33,6 +37,12 @@
     trashedAt: { eq: null },
   };
 
+  type Decision = { asset: AssetResponseDto; category: PhotoReviewCategory } & (
+    { kind: 'trash' } | { kind: 'keep'; removedTags: string[] }
+  );
+
+  let history: Decision[] = $state([]);
+  let gesture: { id: number; assetId: string; x: number; y: number } | undefined;
   let category: PhotoReviewCategory = $state('blurry');
   let photos: AssetResponseDto[] = $state([]);
   let tags: TagResponseDto[] = $state([]);
@@ -47,6 +57,9 @@
   const seen = new Set<string>();
 
   const current = $derived(photos[index]);
+  const categoryHistory = $derived(history.filter((decision) => decision.category === category));
+  const kept = $derived(categoryHistory.filter((decision) => decision.kind === 'keep').length);
+  const passed = $derived(categoryHistory.length - kept);
   const hasTags = $derived(tags.some((tag) => categories.some((key) => photoReviewTags[key] === tag.value)));
   const owned = (asset: AssetResponseDto) => asset.ownerId === authManager.user.id;
   const tagFor = (key: PhotoReviewCategory) => tags.find((tag) => tag.value === photoReviewTags[key]);
@@ -134,54 +147,151 @@
     }
   }
 
+  async function putBackTags(assetId: string, ids: string[]) {
+    for (const id of ids) {
+      const results = await tagAssets({ id, bulkIdsDto: { ids: [assetId] } });
+      if (
+        !results.some(
+          (result) => result.id === assetId && (result.success || result.error === BulkIdErrorReason.Duplicate),
+        )
+      ) {
+        throw new Error('Could not restore the review tag');
+      }
+    }
+  }
+
   async function resolve(asset: AssetResponseDto, trash: boolean) {
-    if (acting || loading || !owned(asset)) {
+    if (acting || loading || current?.id !== asset.id || !owned(asset)) {
       return;
     }
+    if (trash && (!featureFlagsManager.value.trash || loadedPreview !== asset.id || failedPreview === asset.id)) {
+      return;
+    }
+
     acting = true;
+    const removedTags: string[] = [];
     try {
       if (trash) {
-        if (
-          !featureFlagsManager.value.trash ||
-          loadedPreview !== asset.id ||
-          !(await modalManager.showDialog({ prompt: labels.trashPrompt, confirmText: $t('to_trash') }))
-        ) {
+        if (random && !(await modalManager.showDialog({ prompt: labels.trashPrompt, confirmText: $t('to_trash') }))) {
           return;
         }
         await deleteAssets({ assetBulkDeleteDto: { ids: [asset.id], force: false } });
         toastManager.primary($t('moved_to_trash'));
       } else {
+        const detail = await getAssetInfo({ id: asset.id });
+        const originalTags = new Set(detail.tags?.map(({ id }) => id));
         for (const key of categories) {
           const tag = tagFor(key);
-          if (tag) {
-            const results = await untagAssets({ id: tag.id, bulkIdsDto: { ids: [asset.id] } });
-            if (
-              !results.length ||
-              results.some((result) => !result.success && result.error !== BulkIdErrorReason.NotFound)
-            ) {
-              throw new Error('Could not remove the review tag');
-            }
+          if (!tag || !originalTags.has(tag.id)) {
+            continue;
+          }
+          const results = await untagAssets({ id: tag.id, bulkIdsDto: { ids: [asset.id] } });
+          const result = results.find((result) => result.id === asset.id);
+          if (result?.success) {
+            removedTags.push(tag.id);
+          } else if (result?.error !== BulkIdErrorReason.NotFound) {
+            throw new Error('Could not remove the review tag');
           }
         }
+      }
+      if (!random) {
+        history = [
+          ...history,
+          trash ? { asset, category, kind: 'trash' } : { asset, category, kind: 'keep', removedTags },
+        ];
       }
       photos = photos.filter((photo) => photo.id !== asset.id);
       if (index >= photos.length && !exhausted) {
         await loadMore();
       }
     } catch (error) {
+      if (removedTags.length) {
+        await putBackTags(asset.id, removedTags).catch((restoreError: unknown) =>
+          handleError(restoreError, $t('errors.unable_to_restore_assets')),
+        );
+      }
       handleError(error, trash ? $t('errors.unable_to_trash_asset') : labels.loadError);
     } finally {
       acting = false;
     }
   }
 
+  async function undo() {
+    const decision = categoryHistory.at(-1);
+    if (!decision || acting || loading) {
+      return;
+    }
+    acting = true;
+    try {
+      if (decision.kind === 'trash') {
+        await restoreAssets({ bulkIdsDto: { ids: [decision.asset.id] } });
+      } else {
+        await putBackTags(decision.asset.id, decision.removedTags);
+      }
+      const insertAt = Math.min(index, photos.length);
+      photos = [
+        ...photos.slice(0, insertAt),
+        decision.asset,
+        ...photos.slice(insertAt).filter((asset) => asset.id !== decision.asset.id),
+      ];
+      index = insertAt;
+      history = history.filter((action) => action !== decision);
+    } catch (error) {
+      handleError(error, $t('errors.unable_to_restore_assets'));
+    } finally {
+      acting = false;
+    }
+  }
+
+  function handleKeydown(event: KeyboardEvent) {
+    const target = event.target as HTMLElement | null;
+    if (
+      random ||
+      event.repeat ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')
+    ) {
+      return;
+    }
+    if (event.key.toLowerCase() === 'z' && categoryHistory.length) {
+      event.preventDefault();
+      void undo();
+    } else if (current && ['arrowleft', 'arrowright', 'p', 's'].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      void resolve(current, ['arrowleft', 'p'].includes(event.key.toLowerCase()));
+    }
+  }
+
+  function handlePointerDown(event: PointerEvent, asset: AssetResponseDto) {
+    if (random || acting || loading || !event.isPrimary || event.button !== 0) {
+      return;
+    }
+    gesture = { id: event.pointerId, assetId: asset.id, x: event.clientX, y: event.clientY };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+
+  function handlePointerUp(event: PointerEvent, asset: AssetResponseDto) {
+    const start = gesture;
+    gesture = undefined;
+    if (!start || start.id !== event.pointerId || start.assetId !== asset.id) {
+      return;
+    }
+    const distance = event.clientX - start.x;
+    if (Math.abs(distance) >= 70 && Math.abs(distance) > Math.abs(event.clientY - start.y)) {
+      void resolve(asset, distance < 0);
+    }
+  }
+
   onMount(() => void reset());
 </script>
 
+<svelte:document onkeydown={handleKeydown} />
+
 <UserPageLayout title={random ? labels.random : labels.review}>
-  <section class="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pb-8">
+  <section class={`mx-auto flex w-full flex-col px-4 pb-8 ${random ? 'max-w-4xl gap-4' : 'max-w-3xl gap-3'}`}>
     {#if !random}
-      <p class="text-sm text-gray-600 dark:text-gray-300">{labels.suggestions}</p>
       <div class="flex flex-wrap gap-2">
         {#each categories as key (key)}
           <button
@@ -199,12 +309,35 @@
         {/each}
         <button type="button" class={button} disabled={acting || loading} onclick={reset}>{$t('refresh')}</button>
       </div>
+      <div
+        class="flex items-center justify-between gap-3 rounded-2xl bg-white/75 px-4 py-2 text-sm text-gray-700 shadow backdrop-blur-md dark:bg-black/65 dark:text-gray-200"
+      >
+        <span aria-live="polite">{$t('smash_or_pass_progress', { values: { kept, passed } })}</span>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-full px-3 py-1 hover:bg-gray-200 disabled:opacity-40 dark:hover:bg-gray-700"
+          disabled={!categoryHistory.length || acting || loading}
+          onclick={undo}
+        >
+          <Icon icon={mdiBackupRestore} size="18" />
+          {$t('undo')}
+        </button>
+      </div>
     {/if}
 
     {#if current}
       {@const asset = current}
       {#key asset.id}
-        <figure class="overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700">
+        <figure
+          class={random
+            ? 'overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700'
+            : 'relative overflow-hidden rounded-3xl bg-black shadow-xl'}
+          class:touch-pan-y={!random}
+          class:select-none={!random}
+          onpointerdown={(event) => handlePointerDown(event, asset)}
+          onpointerup={(event) => handlePointerUp(event, asset)}
+          onpointercancel={() => (gesture = undefined)}
+        >
           {#if failedPreview === asset.id}
             <p class="p-4">{labels.previewError}</p>
           {:else}
@@ -212,35 +345,72 @@
               class="max-h-[65dvh] min-h-24 w-full bg-black object-contain"
               src={getAssetMediaUrl({ id: asset.id, size: AssetMediaSize.Preview, cacheKey: asset.thumbhash })}
               alt={asset.originalFileName}
+              draggable={random}
               onload={() => (loadedPreview = asset.id)}
               onerror={() => (failedPreview = asset.id)}
             />
           {/if}
-          <figcaption class="flex flex-wrap justify-between gap-2 p-3 text-sm text-gray-600 dark:text-gray-300">
+          <figcaption
+            class={`flex flex-wrap justify-between gap-2 p-3 text-sm ${
+              random ? 'text-gray-600 dark:text-gray-300' : 'bg-black/70 text-gray-200'
+            }`}
+          >
             <span class="break-all">{asset.originalFileName}</span>
             <time datetime={asset.fileCreatedAt}>{new Date(asset.fileCreatedAt).toLocaleDateString()}</time>
           </figcaption>
         </figure>
       {/key}
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class={button} disabled={acting || loading || index === 0} onclick={() => index--}>
-          {$t('previous')}
-        </button>
-        <button type="button" class={button} disabled={acting || loading} onclick={next}>{$t('next')}</button>
-        {#if !random}
-          <button type="button" class={button} disabled={acting || loading} onclick={() => resolve(asset, false)}>
-            {$t('keep')}
+      {#if random}
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class={button} disabled={acting || loading || index === 0} onclick={() => index--}>
+            {$t('previous')}
           </button>
-        {/if}
-        {#if featureFlagsManager.value.trash}
+          <button type="button" class={button} disabled={acting || loading} onclick={next}>{$t('next')}</button>
+          {#if featureFlagsManager.value.trash}
+            <button
+              type="button"
+              class={button + ' text-red-700 dark:text-red-300'}
+              disabled={acting || loading || loadedPreview !== asset.id || failedPreview === asset.id}
+              onclick={() => resolve(asset, true)}>{$t('to_trash')}</button
+            >
+          {/if}
+        </div>
+      {:else}
+        <div class="grid grid-cols-2 gap-3">
           <button
             type="button"
-            class={button + ' text-red-700 dark:text-red-300'}
-            disabled={acting || loading || loadedPreview !== asset.id || failedPreview === asset.id}
-            onclick={() => resolve(asset, true)}>{$t('to_trash')}</button
+            class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-red-600 px-2 font-semibold text-white shadow-lg transition hover:bg-red-700 disabled:opacity-50 sm:text-lg"
+            disabled={acting ||
+              loading ||
+              !featureFlagsManager.value.trash ||
+              loadedPreview !== asset.id ||
+              failedPreview === asset.id}
+            onclick={() => resolve(asset, true)}
           >
-        {/if}
-      </div>
+            <Icon icon={mdiTrashCanOutline} size="24" />
+            {$t('to_trash')}
+          </button>
+          <button
+            type="button"
+            class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-green-700 px-2 font-semibold text-white shadow-lg transition hover:bg-green-800 disabled:opacity-50 sm:text-lg"
+            disabled={acting || loading}
+            onclick={() => resolve(asset, false)}
+          >
+            <Icon icon={mdiHeart} size="24" />
+            {$t('keep')}
+          </button>
+        </div>
+        <div class="hidden justify-between gap-2 rounded-full bg-black/65 px-4 py-2 text-xs text-white md:flex">
+          {#if featureFlagsManager.value.trash}
+            <span class="inline-flex items-center gap-1"
+              ><Icon icon={mdiArrowLeft} size="16" /> {$t('smash_or_pass_left_hint')}</span
+            >
+          {/if}
+          <span class="ml-auto inline-flex items-center gap-1"
+            >{$t('smash_or_pass_right_hint')} <Icon icon={mdiArrowRight} size="16" /></span
+          >
+        </div>
+      {/if}
     {:else if !loading && !loadFailed}
       <p>{random ? labels.roundDone : hasTags ? labels.empty : labels.unavailable}</p>
       <div class="flex flex-wrap gap-2">

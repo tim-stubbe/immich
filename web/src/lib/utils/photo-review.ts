@@ -17,7 +17,6 @@ const german = {
   loadError: 'Die Fotos konnten nicht geladen werden.',
   trashPrompt: 'Dieses Foto in den Papierkorb verschieben?',
   previewError: 'Die Vorschau konnte nicht geladen werden.',
-  suggestions: 'Vorschläge aus der lokalen Prüfung. Du entscheidest, welche Fotos du behältst.',
 };
 
 const english: typeof german = {
@@ -32,7 +31,6 @@ const english: typeof german = {
   loadError: 'Could not load the photos.',
   trashPrompt: 'Move this photo to the trash?',
   previewError: 'Could not load the preview.',
-  suggestions: 'Suggestions from local analysis. You decide which photos to keep.',
 };
 
 export const photoReviewLabels = (language: string | null | undefined) =>
