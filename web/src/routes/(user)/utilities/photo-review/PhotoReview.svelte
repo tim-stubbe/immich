@@ -26,6 +26,7 @@
   import { mdiArrowLeft, mdiArrowRight, mdiBackupRestore, mdiHeart, mdiTrashCanOutline } from '@mdi/js';
   import { onMount } from 'svelte';
   import { locale, t } from 'svelte-i18n';
+  import { SvelteSet } from 'svelte/reactivity';
 
   const { random }: { random: boolean } = $props();
   const labels = $derived(photoReviewLabels($locale));
@@ -54,7 +55,8 @@
   let loadedPreview = $state<string>();
   let failedPreview = $state<string>();
   let cursor: string | undefined;
-  const seen = new Set<string>();
+  const seen = new SvelteSet<string>();
+  const heldKeys = new SvelteSet<string>();
 
   const current = $derived(photos[index]);
   const categoryHistory = $derived(history.filter((decision) => decision.category === category));
@@ -97,7 +99,9 @@
       if (random) {
         for (let index = fresh.length - 1; index > 0; index--) {
           const other = Math.floor(Math.random() * (index + 1));
-          [fresh[index], fresh[other]] = [fresh[other], fresh[index]];
+          const candidate = fresh[index];
+          fresh[index] = fresh[other];
+          fresh[other] = candidate;
         }
       }
       for (const item of fresh) {
@@ -150,11 +154,8 @@
   async function putBackTags(assetId: string, ids: string[]) {
     for (const id of ids) {
       const results = await tagAssets({ id, bulkIdsDto: { ids: [assetId] } });
-      if (
-        !results.some(
-          (result) => result.id === assetId && (result.success || result.error === BulkIdErrorReason.Duplicate),
-        )
-      ) {
+      const result = results.find((result) => result.id === assetId);
+      if (!result || (!result.success && result.error !== BulkIdErrorReason.Duplicate)) {
         throw new Error('Could not restore the review tag');
       }
     }
@@ -205,7 +206,7 @@
         await loadMore();
       }
     } catch (error) {
-      if (removedTags.length) {
+      if (removedTags.length > 0) {
         await putBackTags(asset.id, removedTags).catch((restoreError: unknown) =>
           handleError(restoreError, $t('errors.unable_to_restore_assets')),
         );
@@ -245,22 +246,25 @@
 
   function handleKeydown(event: KeyboardEvent) {
     const target = event.target as HTMLElement | null;
+    const key = event.key.toLowerCase();
     if (
       random ||
-      event.repeat ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
-      target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')
+      target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') ||
+      heldKeys.has(key)
     ) {
       return;
     }
-    if (event.key.toLowerCase() === 'z' && categoryHistory.length) {
+    if (key === 'z' && categoryHistory.length > 0) {
       event.preventDefault();
+      heldKeys.add(key);
       void undo();
-    } else if (current && ['arrowleft', 'arrowright', 'p', 's'].includes(event.key.toLowerCase())) {
+    } else if (current && ['arrowleft', 'arrowright', 'p', 's'].includes(key)) {
       event.preventDefault();
-      void resolve(current, ['arrowleft', 'p'].includes(event.key.toLowerCase()));
+      heldKeys.add(key);
+      void resolve(current, ['arrowleft', 'p'].includes(key));
     }
   }
 
@@ -287,7 +291,8 @@
   onMount(() => void reset());
 </script>
 
-<svelte:document onkeydown={handleKeydown} />
+<svelte:document onkeydown={handleKeydown} onkeyup={(event) => heldKeys.delete(event.key.toLowerCase())} />
+<svelte:window onblur={() => heldKeys.clear()} />
 
 <UserPageLayout title={random ? labels.random : labels.review}>
   <section class={`mx-auto flex w-full flex-col px-4 pb-8 ${random ? 'max-w-4xl gap-4' : 'max-w-3xl gap-3'}`}>
@@ -310,13 +315,13 @@
         <button type="button" class={button} disabled={acting || loading} onclick={reset}>{$t('refresh')}</button>
       </div>
       <div
-        class="flex items-center justify-between gap-3 rounded-2xl bg-white/75 px-4 py-2 text-sm text-gray-700 shadow backdrop-blur-md dark:bg-black/65 dark:text-gray-200"
+        class="flex items-center justify-between gap-3 rounded-2xl bg-white/75 px-4 py-2 text-sm text-gray-700 shadow-sm backdrop-blur-md dark:bg-black/65 dark:text-gray-200"
       >
         <span aria-live="polite">{$t('smash_or_pass_progress', { values: { kept, passed } })}</span>
         <button
           type="button"
           class="inline-flex items-center gap-1 rounded-full px-3 py-1 hover:bg-gray-200 disabled:opacity-40 dark:hover:bg-gray-700"
-          disabled={!categoryHistory.length || acting || loading}
+          disabled={categoryHistory.length === 0 || acting || loading}
           onclick={undo}
         >
           <Icon icon={mdiBackupRestore} size="18" />
@@ -326,7 +331,7 @@
     {/if}
 
     {#if current}
-      {@const asset = current}
+      {const asset = current}
       {#key asset.id}
         <figure
           class={random
@@ -369,7 +374,7 @@
           {#if featureFlagsManager.value.trash}
             <button
               type="button"
-              class={button + ' text-red-700 dark:text-red-300'}
+              class={[button, 'text-red-700 dark:text-red-300']}
               disabled={acting || loading || loadedPreview !== asset.id || failedPreview === asset.id}
               onclick={() => resolve(asset, true)}>{$t('to_trash')}</button
             >
