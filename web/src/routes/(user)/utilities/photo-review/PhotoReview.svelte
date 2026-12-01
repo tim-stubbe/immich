@@ -54,6 +54,7 @@
   let exhausted = $state(false);
   let loadedPreview = $state<string>();
   let failedPreview = $state<string>();
+  let thumbnailFallback = $state<string>();
   let cursor: string | undefined;
   const seen = new SvelteSet<string>();
   const heldKeys = new SvelteSet<string>();
@@ -67,6 +68,28 @@
   const tagFor = (key: PhotoReviewCategory) => tags.find((tag) => tag.value === photoReviewTags[key]);
   const button =
     'rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold dark:border-gray-600 disabled:opacity-40';
+  const requestOptions = () => ({ signal: AbortSignal.timeout(20_000) });
+
+  function previewUnavailable(assetId: string, thumbnail: boolean) {
+    if (current?.id !== assetId) {
+      return;
+    }
+    if (thumbnail) {
+      failedPreview = assetId;
+    } else {
+      thumbnailFallback = assetId;
+    }
+  }
+
+  $effect(() => {
+    const assetId = current?.id;
+    if (!assetId || loadedPreview === assetId || failedPreview === assetId) {
+      return;
+    }
+    const thumbnail = thumbnailFallback === assetId;
+    const timer = setTimeout(() => previewUnavailable(assetId, thumbnail), 8_000);
+    return () => clearTimeout(timer);
+  });
 
   async function loadMore() {
     loading = true;
@@ -80,21 +103,28 @@
 
       let fresh: AssetResponseDto[] = [];
       if (random && !cursor) {
-        const sample = await searchRandom({ randomSearchDto: { filter, size: 80, withStacked: true } });
+        const sample = await searchRandom(
+          { randomSearchDto: { filter, size: 80, withStacked: true } },
+          requestOptions(),
+        );
         fresh = sample.filter((item) => owned(item) && !seen.has(item.id));
       }
       while (fresh.length === 0 && !exhausted) {
-        const { assets } = await searchAssets({
-          metadataSearchDto: {
-            filter: tag ? { ...filter, tagIds: { any: [tag.id] }, isFavorite: { eq: false } } : filter,
-            size: 100,
-            cursor,
-            withStacked: true,
+        const { assets } = await searchAssets(
+          {
+            metadataSearchDto: {
+              filter: tag ? { ...filter, tagIds: { any: [tag.id] }, isFavorite: { eq: false } } : filter,
+              size: 100,
+              cursor,
+              withStacked: true,
+            },
           },
-        });
+          requestOptions(),
+        );
+        const previousCursor = cursor;
         cursor = assets.nextCursor ?? undefined;
         fresh = assets.items.filter((item) => owned(item) && !seen.has(item.id));
-        exhausted = !cursor;
+        exhausted = !cursor || cursor === previousCursor;
       }
       if (random) {
         for (let index = fresh.length - 1; index > 0; index--) {
@@ -127,9 +157,12 @@
     exhausted = false;
     loading = true;
     loadFailed = false;
+    loadedPreview = undefined;
+    failedPreview = undefined;
+    thumbnailFallback = undefined;
     if (!random) {
       try {
-        tags = await getAllTags();
+        tags = await getAllTags(requestOptions());
       } catch (error) {
         loadFailed = true;
         loading = false;
@@ -153,7 +186,7 @@
 
   async function putBackTags(assetId: string, ids: string[]) {
     for (const id of ids) {
-      const results = await tagAssets({ id, bulkIdsDto: { ids: [assetId] } });
+      const results = await tagAssets({ id, bulkIdsDto: { ids: [assetId] } }, requestOptions());
       const result = results.find((result) => result.id === assetId);
       if (!result || (!result.success && result.error !== BulkIdErrorReason.Duplicate)) {
         throw new Error('Could not restore the review tag');
@@ -176,17 +209,24 @@
         if (random && !(await modalManager.showDialog({ prompt: labels.trashPrompt, confirmText: $t('to_trash') }))) {
           return;
         }
-        await deleteAssets({ assetBulkDeleteDto: { ids: [asset.id], force: false } });
+        try {
+          await deleteAssets({ assetBulkDeleteDto: { ids: [asset.id], force: false } }, requestOptions());
+        } catch (error) {
+          const detail = await getAssetInfo({ id: asset.id }, requestOptions()).catch(() => undefined);
+          if (!detail?.isTrashed) {
+            throw error;
+          }
+        }
         toastManager.primary($t('moved_to_trash'));
       } else {
-        const detail = await getAssetInfo({ id: asset.id });
+        const detail = await getAssetInfo({ id: asset.id }, requestOptions());
         const originalTags = new Set(detail.tags?.map(({ id }) => id));
         for (const key of categories) {
           const tag = tagFor(key);
           if (!tag || !originalTags.has(tag.id)) {
             continue;
           }
-          const results = await untagAssets({ id: tag.id, bulkIdsDto: { ids: [asset.id] } });
+          const results = await untagAssets({ id: tag.id, bulkIdsDto: { ids: [asset.id] } }, requestOptions());
           const result = results.find((result) => result.id === asset.id);
           if (result?.success) {
             removedTags.push(tag.id);
@@ -202,8 +242,12 @@
         ];
       }
       photos = photos.filter((photo) => photo.id !== asset.id);
+      if ((!random || trash) && !exhausted) {
+        // The metadata cursor is an offset. Removing a result shifts the remaining rows.
+        cursor = undefined;
+      }
       if (index >= photos.length && !exhausted) {
-        await loadMore();
+        void loadMore();
       }
     } catch (error) {
       if (removedTags.length > 0) {
@@ -225,7 +269,7 @@
     acting = true;
     try {
       if (decision.kind === 'trash') {
-        await restoreAssets({ bulkIdsDto: { ids: [decision.asset.id] } });
+        await restoreAssets({ bulkIdsDto: { ids: [decision.asset.id] } }, requestOptions());
       } else {
         await putBackTags(decision.asset.id, decision.removedTags);
       }
@@ -346,14 +390,21 @@
           {#if failedPreview === asset.id}
             <p class="p-4">{labels.previewError}</p>
           {:else}
-            <img
-              class="max-h-[65dvh] min-h-24 w-full bg-black object-contain"
-              src={getAssetMediaUrl({ id: asset.id, size: AssetMediaSize.Preview, cacheKey: asset.thumbhash })}
-              alt={asset.originalFileName}
-              draggable={random}
-              onload={() => (loadedPreview = asset.id)}
-              onerror={() => (failedPreview = asset.id)}
-            />
+            {@const thumbnail = thumbnailFallback === asset.id}
+            {#key thumbnail}
+              <img
+                class="max-h-[65dvh] min-h-24 w-full bg-black object-contain"
+                src={getAssetMediaUrl({
+                  id: asset.id,
+                  size: thumbnail ? AssetMediaSize.Thumbnail : AssetMediaSize.Preview,
+                  cacheKey: asset.thumbhash,
+                })}
+                alt={asset.originalFileName}
+                draggable={random}
+                onload={() => (loadedPreview = asset.id)}
+                onerror={() => previewUnavailable(asset.id, thumbnail)}
+              />
+            {/key}
           {/if}
           <figcaption
             class={`flex flex-wrap justify-between gap-2 p-3 text-sm ${
