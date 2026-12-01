@@ -50,6 +50,8 @@
   let index = $state(0);
   let loading = $state(true);
   let acting = $state(false);
+  const pending = new SvelteSet<string>();
+  let backgroundActions = Promise.resolve();
   let loadFailed = $state(false);
   let exhausted = $state(false);
   let loadedPreview = $state<string>();
@@ -147,7 +149,7 @@
   }
 
   async function reset() {
-    if (acting) {
+    if (acting || pending.size > 0) {
       return;
     }
     index = 0;
@@ -194,21 +196,10 @@
     }
   }
 
-  async function resolve(asset: AssetResponseDto, trash: boolean) {
-    if (acting || loading || current?.id !== asset.id || !owned(asset)) {
-      return;
-    }
-    if (trash && (!featureFlagsManager.value.trash || loadedPreview !== asset.id || failedPreview === asset.id)) {
-      return;
-    }
-
-    acting = true;
+  async function saveDecision(asset: AssetResponseDto, trash: boolean, selectedCategory: PhotoReviewCategory) {
     const removedTags: string[] = [];
     try {
       if (trash) {
-        if (random && !(await modalManager.showDialog({ prompt: labels.trashPrompt, confirmText: $t('to_trash') }))) {
-          return;
-        }
         try {
           await deleteAssets({ assetBulkDeleteDto: { ids: [asset.id], force: false } }, requestOptions());
         } catch (error) {
@@ -218,7 +209,7 @@
           }
         }
         toastManager.primary($t('moved_to_trash'));
-      } else {
+      } else if (!random) {
         const detail = await getAssetInfo({ id: asset.id }, requestOptions());
         const originalTags = new Set(detail.tags?.map(({ id }) => id));
         for (const key of categories) {
@@ -238,16 +229,14 @@
       if (!random) {
         history = [
           ...history,
-          trash ? { asset, category, kind: 'trash' } : { asset, category, kind: 'keep', removedTags },
+          trash
+            ? { asset, category: selectedCategory, kind: 'trash' }
+            : { asset, category: selectedCategory, kind: 'keep', removedTags },
         ];
       }
-      photos = photos.filter((photo) => photo.id !== asset.id);
       if ((!random || trash) && !exhausted) {
-        // The metadata cursor is an offset. Removing a result shifts the remaining rows.
+        // Removing a saved result shifts the remaining rows of this offset-based search.
         cursor = undefined;
-      }
-      if (index >= photos.length && !exhausted) {
-        void loadMore();
       }
     } catch (error) {
       if (removedTags.length > 0) {
@@ -255,15 +244,43 @@
           handleError(restoreError, $t('errors.unable_to_restore_assets')),
         );
       }
+      photos = [...photos, asset];
       handleError(error, trash ? $t('errors.unable_to_trash_asset') : labels.loadError);
     } finally {
-      acting = false;
+      pending.delete(asset.id);
+      if (pending.size === 0 && !current && !loading && !exhausted) {
+        void loadMore();
+      }
     }
+  }
+
+  async function resolve(asset: AssetResponseDto, trash: boolean) {
+    if (acting || current?.id !== asset.id || pending.has(asset.id) || !owned(asset)) {
+      return;
+    }
+    if (trash && (!featureFlagsManager.value.trash || loadedPreview !== asset.id || failedPreview === asset.id)) {
+      return;
+    }
+    if (random && trash) {
+      acting = true;
+      try {
+        if (!(await modalManager.showDialog({ prompt: labels.trashPrompt, confirmText: $t('to_trash') }))) {
+          return;
+        }
+      } finally {
+        acting = false;
+      }
+    }
+
+    const selectedCategory = category;
+    pending.add(asset.id);
+    photos = photos.filter((photo) => photo.id !== asset.id);
+    backgroundActions = backgroundActions.then(() => saveDecision(asset, trash, selectedCategory));
   }
 
   async function undo() {
     const decision = categoryHistory.at(-1);
-    if (!decision || acting || loading) {
+    if (!decision || acting || loading || pending.size > 0) {
       return;
     }
     acting = true;
@@ -313,7 +330,7 @@
   }
 
   function handlePointerDown(event: PointerEvent, asset: AssetResponseDto) {
-    if (random || acting || loading || !event.isPrimary || event.button !== 0) {
+    if (random || acting || !event.isPrimary || event.button !== 0) {
       return;
     }
     gesture = { id: event.pointerId, assetId: asset.id, x: event.clientX, y: event.clientY };
@@ -349,14 +366,16 @@
             class:bg-primary={category === key}
             class:text-white={category === key}
             aria-pressed={category === key}
-            disabled={acting || loading}
+            disabled={acting || loading || pending.size > 0}
             onclick={() => {
               category = key;
               void reset();
             }}>{labels[key]}</button
           >
         {/each}
-        <button type="button" class={button} disabled={acting || loading} onclick={reset}>{$t('refresh')}</button>
+        <button type="button" class={button} disabled={acting || loading || pending.size > 0} onclick={reset}
+          >{$t('refresh')}</button
+        >
       </div>
       <div
         class="flex items-center justify-between gap-3 rounded-2xl bg-white/75 px-4 py-2 text-sm text-gray-700 shadow-sm backdrop-blur-md dark:bg-black/65 dark:text-gray-200"
@@ -365,7 +384,7 @@
         <button
           type="button"
           class="inline-flex items-center gap-1 rounded-full px-3 py-1 hover:bg-gray-200 disabled:opacity-40 dark:hover:bg-gray-700"
-          disabled={categoryHistory.length === 0 || acting || loading}
+          disabled={categoryHistory.length === 0 || acting || loading || pending.size > 0}
           onclick={undo}
         >
           <Icon icon={mdiBackupRestore} size="18" />
@@ -437,7 +456,6 @@
             type="button"
             class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-red-600 px-2 font-semibold text-white shadow-lg transition hover:bg-red-700 disabled:opacity-50 sm:text-lg"
             disabled={acting ||
-              loading ||
               !featureFlagsManager.value.trash ||
               loadedPreview !== asset.id ||
               failedPreview === asset.id}
@@ -449,7 +467,7 @@
           <button
             type="button"
             class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-green-700 px-2 font-semibold text-white shadow-lg transition hover:bg-green-800 disabled:opacity-50 sm:text-lg"
-            disabled={acting || loading}
+            disabled={acting}
             onclick={() => resolve(asset, false)}
           >
             <Icon icon={mdiHeart} size="24" />
@@ -467,7 +485,7 @@
           >
         </div>
       {/if}
-    {:else if !loading && !loadFailed}
+    {:else if !loading && !loadFailed && pending.size === 0}
       <p>{random ? labels.roundDone : hasTags ? labels.empty : labels.unavailable}</p>
       <div class="flex flex-wrap gap-2">
         {#if photos.length > 0}
@@ -479,6 +497,8 @@
       </div>
     {/if}
     {#if loading}
+      <p role="status">{$t('loading')}</p>
+    {:else if pending.size > 0 && !current}
       <p role="status">{$t('loading')}</p>
     {:else if loadFailed}
       <button type="button" class={button} onclick={reset}>{$t('retry')}</button>
