@@ -23,35 +23,6 @@ services:
       - ./private/immich.key:/secrets/immich.key:ro
     networks: [review]
 
-  photo-vision:
-    image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:17fc3f82732424c3c12f015838fdfa1ddf3b61340e11c15872a8685364362df8
-    user: "${PHOTO_REVIEW_UID:-3000}:${PHOTO_REVIEW_GID:-3000}"
-    restart: unless-stopped
-    runtime: runc
-    read_only: true
-    labels:
-      com.centurylinklabs.watchtower.enable: "false"
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    cpus: 3
-    mem_limit: 8g
-    logging:
-      driver: "none"
-    tmpfs:
-      - /tmp:mode=1777
-    command: [
-      "--model", "/models/Qwen3.5-4B-IQ4_XS.gguf",
-      "--mmproj", "/models/Qwen3.5-4B-mmproj-F16.gguf",
-      "--alias", "qwen3.5-4b", "--host", "0.0.0.0", "--port", "8080",
-      "--device", "none", "--n-gpu-layers", "0", "--no-mmproj-offload",
-      "-c", "4096", "--parallel", "1", "--threads", "3", "--threads-batch", "3",
-      "--cache-ram", "0", "--jinja",
-    ]
-    volumes:
-      - /mnt/APPS/AI_Models/Qwen3.5-4B-IQ4_XS.gguf:/models/Qwen3.5-4B-IQ4_XS.gguf:ro
-      - /mnt/APPS/AI_Models/Qwen3.5-4B-mmproj-F16.gguf:/models/Qwen3.5-4B-mmproj-F16.gguf:ro
-    networks: [review]
-
 networks:
   review:
     name: immich-photo-review-offline

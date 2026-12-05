@@ -11,9 +11,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from zoneinfo import ZoneInfo
 
 IMMICH = "http://immich-photo-source:32283/api"
-VISION_API = "http://photo-vision:8080/v1/chat/completions"
-MODEL = "qwen3.5-4b"
-GPU_TEST = os.environ.get("PHOTO_REVIEW_GPU_TEST") == "1"
+VISION_API = "http://photo-review-ai-gateway:8093/v1/chat/completions"
+MODEL = "llama-small/qwen3.5-4b"
 RETRY_SECONDS = 24 * 60 * 60
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_RESPONSE = 12 * 1024 * 1024
@@ -74,37 +73,54 @@ def request(url, *, payload=None, method=None, token=None, image=False, timeout=
 
 def classify(preview):
     encoded = base64.b64encode(preview).decode("ascii")
-    response = request(
-        VISION_API,
-        payload={
-            "model": MODEL,
-            "stream": False,
-            "temperature": 0,
-            "max_tokens": 64,
-            "chat_template_kwargs": {"enable_thinking": False},
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "photo_review", "schema": RESULT_SCHEMA},
-            },
-            "messages": [{"role": "user", "content": [
-                {"type": "text", "text": PROMPT},
-                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}},
-            ]}],
+    payload = {
+        "model": MODEL,
+        "stream": True,
+        "temperature": 0,
+        "max_tokens": 64,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "photo_review", "schema": RESULT_SCHEMA},
         },
-        timeout=240,
-    )
-    result = json.loads(response["choices"][0]["message"]["content"])
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": PROMPT},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}},
+        ]}],
+    }
+    req = Request(VISION_API, data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json"})
+    with opener.open(req, timeout=3600) as response:
+        parts = []
+        size = 0
+        finished = False
+        for line in response:
+            size += len(line)
+            if size > MAX_RESPONSE:
+                raise ValueError("response exceeds limit")
+            if not line.startswith(b"data:") or line.strip() == b"data: [DONE]":
+                continue
+            event = json.loads(line[5:])
+            if event.get("error"):
+                raise ValueError("photo response failed")
+            for choice in event.get("choices", []):
+                content = choice.get("delta", {}).get("content")
+                if isinstance(content, str):
+                    parts.append(content)
+                if choice.get("finish_reason"):
+                    finished = True
+                    break
+            if finished:
+                break
+    if not finished:
+        raise ValueError("incomplete photo response")
+    result = json.loads("".join(parts))
     if set(result) != set(TAGS) or any(type(value) is not bool for value in result.values()):
         raise ValueError("invalid classification")
     return [TAGS[key] for key, value in result.items() if value]
 
 
 def in_window():
-    if GPU_TEST:
-        try:
-            return time.time() < int(Path("/status/gpu-test-deadline").read_text())
-        except (OSError, ValueError):
-            return False
     local = datetime.now(ZoneInfo("Europe/Berlin"))
     return 100 <= local.hour * 60 + local.minute < 360
 
