@@ -24,33 +24,32 @@ services:
     networks: [review]
 
   photo-vision:
-    image: ollama/ollama:0.40.18@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:17fc3f82732424c3c12f015838fdfa1ddf3b61340e11c15872a8685364362df8
     user: "${PHOTO_REVIEW_UID:-3000}:${PHOTO_REVIEW_GID:-3000}"
     restart: unless-stopped
-    labels:
-      com.centurylinklabs.watchtower.enable: "false"
     runtime: runc
     read_only: true
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    cpus: 3
+    mem_limit: 8g
     logging:
       driver: "none"
-    cpus: 3
-    mem_limit: 16g
     tmpfs:
       - /tmp:mode=1777
-    environment:
-      HOME: /tmp
-      NVIDIA_VISIBLE_DEVICES: void
-      CUDA_VISIBLE_DEVICES: "-1"
-      OLLAMA_HOST: "0.0.0.0:11434"
-      OLLAMA_MODELS: /models
-      OLLAMA_NOPRUNE: "true"
-      OLLAMA_NO_CLOUD: "1"
-      OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_MAX_LOADED_MODELS: "1"
+    command: [
+      "--model", "/models/Qwen3.5-4B-IQ4_XS.gguf",
+      "--mmproj", "/models/Qwen3.5-4B-mmproj-F16.gguf",
+      "--alias", "qwen3.5-4b", "--host", "0.0.0.0", "--port", "8080",
+      "--device", "none", "--n-gpu-layers", "0", "--no-mmproj-offload",
+      "-c", "4096", "--parallel", "1", "--threads", "3", "--threads-batch", "3",
+      "--cache-ram", "0", "--jinja",
+    ]
     volumes:
-      - "${PHOTO_REVIEW_MODELS:-/mnt/APPS/AI_Models/ollama/models}:/models:ro"
+      - /mnt/APPS/AI_Models/Qwen3.5-4B-IQ4_XS.gguf:/models/Qwen3.5-4B-IQ4_XS.gguf:ro
+      - /mnt/APPS/AI_Models/Qwen3.5-4B-mmproj-F16.gguf:/models/Qwen3.5-4B-mmproj-F16.gguf:ro
     networks: [review]
 
 networks:

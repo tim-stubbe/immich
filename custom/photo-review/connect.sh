@@ -21,12 +21,12 @@ if [ "$(docker inspect --format "{{if index .NetworkSettings.Networks \"$network
 fi
 
 status=busy
-if models=$(timeout 8 docker exec ix-ollama-ollama-1 ollama ps 2>/dev/null) &&
-  printf '%s\n' "$models" | awk 'NR == 1 { header = ($1 == "NAME") } NR > 1 && NF { busy = 1 } END { exit !(header && !busy) }'; then
+if curl --noproxy '*' -fsS --max-time 4 http://100.72.226.91:20129/health |
+  python3 -c 'import json,sys; v=json.load(sys.stdin); sys.exit(any(v["active"].values()) or any(v["queued"].values()))' 2>/dev/null; then
   status=idle
 fi
-temporary=$(mktemp "$base/status/ollama.XXXXXX")
+temporary=$(mktemp "$base/status/priority.XXXXXX")
 trap 'rm -f "$temporary"' EXIT HUP INT TERM
 printf '%s %s\n' "$(date +%s)" "$status" >"$temporary"
 chmod 0644 "$temporary"
-mv -f "$temporary" "$base/status/ollama"
+mv -f "$temporary" "$base/status/priority"

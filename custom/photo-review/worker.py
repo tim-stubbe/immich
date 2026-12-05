@@ -11,8 +11,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from zoneinfo import ZoneInfo
 
 IMMICH = "http://immich-photo-source:32283/api"
-LOCAL_OLLAMA = "http://photo-vision:11434"
-MODEL = "gemma4:12b"
+VISION_API = "http://photo-vision:8080/v1/chat/completions"
+MODEL = "qwen3.5-4b"
 GPU_TEST = os.environ.get("PHOTO_REVIEW_GPU_TEST") == "1"
 RETRY_SECONDS = 24 * 60 * 60
 RETENTION_SECONDS = 7 * 24 * 60 * 60
@@ -73,25 +73,27 @@ def request(url, *, payload=None, method=None, token=None, image=False, timeout=
 
 
 def classify(preview):
-    options = {"temperature": 0, "num_ctx": 4096, "num_predict": 64}
-    if not GPU_TEST:
-        options["num_gpu"] = 0
+    encoded = base64.b64encode(preview).decode("ascii")
     response = request(
-        LOCAL_OLLAMA + "/api/chat",
+        VISION_API,
         payload={
             "model": MODEL,
             "stream": False,
-            "think": False,
-            "format": RESULT_SCHEMA,
-            "keep_alive": "45s",
-            "options": options,
-            "messages": [
-                {"role": "user", "content": PROMPT, "images": [base64.b64encode(preview).decode("ascii")]},
-            ],
+            "temperature": 0,
+            "max_tokens": 64,
+            "chat_template_kwargs": {"enable_thinking": False},
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "photo_review", "schema": RESULT_SCHEMA},
+            },
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": PROMPT},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}},
+            ]}],
         },
         timeout=240,
     )
-    result = json.loads(response["message"]["content"])
+    result = json.loads(response["choices"][0]["message"]["content"])
     if set(result) != set(TAGS) or any(type(value) is not bool for value in result.values()):
         raise ValueError("invalid classification")
     return [TAGS[key] for key, value in result.items() if value]
@@ -111,7 +113,7 @@ def ready():
     if not in_window():
         return False
     try:
-        timestamp, status = Path("/status/ollama").read_text().split()
+        timestamp, status = Path("/status/priority").read_text().split()
         return status == "idle" and 0 <= time.time() - int(timestamp) <= 75
     except (OSError, ValueError):
         return False
