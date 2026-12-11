@@ -7,6 +7,7 @@ import {
   getAllPeople,
   getAllTags,
   getExploreData,
+  searchAssetStatistics,
   searchAssets,
 } from '@immich/sdk';
 import type { PageLoad } from './$types';
@@ -24,19 +25,22 @@ const CATEGORY_REQUEST_CONCURRENCY = 3;
 
 const loadTagStats = async (tagId: string, tagName: string) => {
   try {
-    const { assets } = await searchAssets({
-      metadataSearchDto: {
-        tagIds: [tagId],
-        visibility: AssetVisibility.Timeline,
-        page: 1,
-        size: 1,
-      },
-    });
-    const thumbnailAssetId = assets.items[0]?.id;
+    const [{ total }, thumbnails] = await Promise.all([
+      searchAssetStatistics({ statisticsSearchDto: { tagIds: [tagId], visibility: AssetVisibility.Timeline } }),
+      searchAssets({
+        metadataSearchDto: {
+          tagIds: [tagId],
+          visibility: AssetVisibility.Timeline,
+          page: 1,
+          size: 1,
+        },
+      }),
+    ]);
+    const thumbnailAssetId = thumbnails.assets.items[0]?.id;
     if (!thumbnailAssetId) {
       return undefined;
     }
-    return { id: tagId, name: tagName, count: assets.total, assetId: thumbnailAssetId };
+    return { id: tagId, name: tagName, count: total, assetId: thumbnailAssetId };
   } catch {
     return undefined;
   }
