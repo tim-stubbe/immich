@@ -9,6 +9,7 @@
   import Portal from '#lib/elements/Portal.svelte';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import type { ExploreCategory } from '#lib/queries/category.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetMediaUrl, getPeopleThumbnailUrl, memoryLaneTitle } from '#lib/utils.ts';
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
@@ -19,7 +20,6 @@
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
   import type { PageData } from './$types';
-  import type { CategorySuggestion } from './+page.ts';
 
   interface Props {
     data: PageData;
@@ -39,8 +39,8 @@
 
   let { categories } = data;
 
-  const onCategoryClick = (category: CategorySuggestion) => {
-    goto(Route.search({ query: category.query }));
+  const onCategoryClick = (category: ExploreCategory) => {
+    void goto(Route.search({ query: category.query }));
   };
 
   let people = $state(data.people.people);
@@ -101,7 +101,7 @@
                   <Icon icon={mdiTagOutline} size="24" />
                 </div>
               </div>
-              <p class="mt-2 overflow-hidden text-ellipsis text-sm font-medium whitespace-nowrap dark:text-white">
+              <p class="mt-2 truncate text-sm font-medium dark:text-white">
                 {$t(category.name)}
               </p>
               <p class="text-xs text-immich-gray dark:text-immich-dark-gray">

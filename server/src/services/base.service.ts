@@ -17,6 +17,7 @@ import { AssetFileRepository } from 'src/repositories/asset-file.repository.js';
 import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { AuthChallengeRepository } from 'src/repositories/auth-challenge.repository.js';
+import { CategoryRepository } from 'src/repositories/category.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { CronRepository } from 'src/repositories/cron.repository.js';
@@ -91,6 +92,7 @@ export const BASE_SERVICE_DEPENDENCIES = [
   AssetFileRepository,
   AssetJobRepository,
   AuthChallengeRepository,
+  CategoryRepository,
   ClusterGroupRepository,
   ConfigRepository,
   CronRepository,
@@ -157,6 +159,7 @@ export class BaseService {
     protected assetFileRepository: AssetFileRepository,
     protected assetJobRepository: AssetJobRepository,
     protected authChallengeRepository: AuthChallengeRepository,
+    protected categoryRepository: CategoryRepository,
     protected clusterGroupRepository: ClusterGroupRepository,
     protected configRepository: ConfigRepository,
     protected cronRepository: CronRepository,
@@ -232,6 +235,7 @@ export class BaseService {
       ctx.assetFileRepository,
       ctx.assetJobRepository,
       ctx.authChallengeRepository,
+      ctx.categoryRepository,
       ctx.clusterGroupRepository,
       ctx.configRepository,
       ctx.cronRepository,

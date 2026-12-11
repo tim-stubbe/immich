@@ -1283,6 +1283,7 @@ export enum ApiTag {
   Notifications = 'Notifications',
   NotificationsAdmin = 'Notifications (admin)',
   ClusterGroups = 'Cluster groups',
+  Categories = 'Categories',
   Partners = 'Partners',
   Passkeys = 'Passkeys',
   People = 'People',

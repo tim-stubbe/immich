@@ -1544,6 +1544,26 @@ export type ValidateAccessTokenResponseDto = {
     /** Authentication status */
     authStatus: boolean;
 };
+export type CategoryResponseDto = {
+    /** Number of matching assets (may be null when unknown) */
+    count: number | null;
+    /** Whether the category is enabled */
+    enabled: boolean;
+    /** Optional i18n key for the display name */
+    i18nKey?: string | null;
+    /** Category ID */
+    id: string;
+    /** Display name */
+    name: string;
+    /** Smart search query (CLIP) */
+    query: string;
+    /** Sort order */
+    sortOrder: number;
+    /** Asset ID used as the category thumbnail */
+    thumbnailAssetId?: string | null;
+    /** Last update date */
+    updatedAt?: string | null;
+};
 export type ClusterGroupRequestResponseDto = {
     /** Cluster group the user is invited to join */
     clusterGroupId: string;
@@ -2813,6 +2833,8 @@ export type SearchStatisticsResponseDto = {
 export type ServerAboutResponseDto = {
     /** Build identifier */
     build?: string;
+    /** Build date */
+    buildDate?: string;
     /** Build image name */
     buildImage?: string;
     /** Build image URL */
@@ -5363,6 +5385,17 @@ export function validateAccessToken(opts?: Oazapfts.RequestOpts) {
     }>("/auth/validateToken", {
         ...opts,
         method: "POST"
+    }));
+}
+/**
+ * Retrieve explore categories
+ */
+export function getAllCategories(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CategoryResponseDto[];
+    }>("/categories", {
+        ...opts
     }));
 }
 /**
