@@ -85,6 +85,12 @@ export const createHandlers = (data: MockData): Handlers => {
     deleteActivity: ({ params }) => (data.deleteActivity(params.id) ? { status: 204 } : notFound),
 
     getAllTags: () => ({ json: data.tagList() }),
+    tagAssets: ({ params, body }) => ({
+      json: data.tagAssets(params.id, body.ids),
+    }),
+    untagAssets: ({ params, body }) => ({
+      json: data.untagAssets(params.id, body.ids),
+    }),
     getTagById: ({ params }) => {
       const tag = data.getTag(params.id);
       return tag ? { json: tag } : notFound;
