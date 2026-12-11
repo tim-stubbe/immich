@@ -1138,6 +1138,8 @@
   "expired": "Verfallen",
   "expires_date": "Läuft ab: {date}",
   "explore": "Erkunden",
+  "explore_categories": "Kategorien",
+  "explore_categories_empty": "Füge deinen Fotos Tags hinzu, um hier Kategorie-Vorschläge zu sehen.",
   "explorer": "Datei-Explorer",
   "export": "Exportieren",
   "export_as_json": "Als JSON exportieren",

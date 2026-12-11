@@ -14,9 +14,12 @@
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import { AssetMediaSize, getAssetInfo, type SearchExploreResponseDto } from '@immich/sdk';
-  import { ImageCarousel } from '@immich/ui';
+  import { Icon, ImageCarousel } from '@immich/ui';
+  import { mdiTagOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
+  import { goto } from '$app/navigation';
   import type { PageData } from './$types';
+  import type { CategorySuggestion } from './+page.ts';
 
   interface Props {
     data: PageData;
@@ -33,6 +36,13 @@
   let recents = $derived(
     getFieldItems(data.explore, 'createdAt').sort((a, b) => new Date(b.value).getTime() - new Date(a.value).getTime()),
   );
+
+  let { categories } = data;
+
+  const onCategoryClick = (category: CategorySuggestion) => {
+    goto(Route.search({ tagIds: [category.id] }));
+  };
+
   let people = $state(data.people.people);
   let memories = $derived(
     data.memories.map((memory) => ({
@@ -68,6 +78,44 @@
 <OnEvents {onPersonThumbnailReady} />
 
 <UserPageLayout title={data.meta.title}>
+  {#if categories.length > 0}
+    <div class="mt-2 mb-6">
+      <div class="flex justify-between">
+        <p class="mb-4 font-medium dark:text-immich-dark-fg">{$t('explore_categories')}</p>
+      </div>
+      <SingleGridRow class="grid grid-flow-col grid-auto-fill-20 gap-x-4 md:grid-auto-fill-28">
+        {#snippet children({ itemCount })}
+          {#each categories.slice(0, itemCount) as category (category.id)}
+            <button type="button" class="text-center" onclick={() => onCategoryClick(category)} draggable="false">
+              <div class="@container relative">
+                <ImageThumbnail
+                  shadow
+                  url={getAssetMediaUrl({ id: category.assetId, size: AssetMediaSize.Thumbnail })}
+                  altText={category.name}
+                  widthStyle="100%"
+                />
+                <div
+                  class="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/40 text-white opacity-0 transition-opacity hover:opacity-100"
+                >
+                  <Icon icon={mdiTagOutline} size="24" />
+                </div>
+              </div>
+              <p class="mt-2 text-sm font-medium text-ellipsis dark:text-white">{category.name}</p>
+              <p class="text-xs text-immich-gray dark:text-immich-dark-gray">
+                {category.count}
+                {$t('photos')}
+              </p>
+            </button>
+          {/each}
+        {/snippet}
+      </SingleGridRow>
+    </div>
+  {:else}
+    <div class="mt-2 mb-6">
+      <EmptyPlaceholder text={$t('explore_categories_empty')} class="mx-auto" />
+    </div>
+  {/if}
+
   {#if hasPeople}
     <div class="mt-2 mb-6">
       <div class="flex justify-between">
