@@ -6,6 +6,7 @@ import {
   AssetOrder,
   AssetTypeEnum,
   AssetVisibility,
+  BulkIdErrorReason,
   ReactionType,
   type ActivityResponseDto,
   type AdminConfigDto,
@@ -13,6 +14,7 @@ import {
   type AssetBulkUpdateDto,
   type AssetOcrResponseDto,
   type AssetResponseDto,
+  type BulkIdResponseDto,
   type CreateAlbumDto,
   type DownloadInfoDto,
   type DuplicateResponseDto,
@@ -378,6 +380,35 @@ export class MockData {
 
   tagList() {
     return [...this.tags.values()];
+  }
+
+  tagAssets(tagId: string, assetIds: string[]): BulkIdResponseDto[] {
+    const tag = this.tags.get(tagId);
+    return assetIds.map((assetId) => {
+      const asset = this.assets.get(assetId);
+      if (!tag || !asset) {
+        return { id: assetId, success: false, error: BulkIdErrorReason.NotFound };
+      }
+      if (asset.tags?.some((existing) => existing.id === tagId)) {
+        return { id: assetId, success: false, error: BulkIdErrorReason.Duplicate };
+      }
+      const updated = { ...asset, tags: [...(asset.tags ?? []), tag] };
+      this.assets.set(assetId, updated);
+      return { id: assetId, success: true };
+    });
+  }
+
+  untagAssets(tagId: string, assetIds: string[]): BulkIdResponseDto[] {
+    const tag = this.tags.get(tagId);
+    return assetIds.map((assetId) => {
+      const asset = this.assets.get(assetId);
+      if (!tag || !asset?.tags?.some((existing) => existing.id === tagId)) {
+        return { id: assetId, success: false, error: BulkIdErrorReason.NotFound };
+      }
+      const updated = { ...asset, tags: asset.tags.filter((existing) => existing.id !== tagId) };
+      this.assets.set(assetId, updated);
+      return { id: assetId, success: true };
+    });
   }
 
   addActivities(activities: MaybeArray<ActivityResponseDto>) {

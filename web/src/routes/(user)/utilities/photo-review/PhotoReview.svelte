@@ -26,7 +26,6 @@
   import { mdiArrowLeft, mdiArrowRight, mdiBackupRestore, mdiHeart, mdiTrashCanOutline } from '@mdi/js';
   import { onMount } from 'svelte';
   import { locale, t } from 'svelte-i18n';
-  import { SvelteSet } from 'svelte/reactivity';
 
   const { random }: { random: boolean } = $props();
   const labels = $derived(photoReviewLabels($locale));
@@ -38,39 +37,69 @@
     trashedAt: { eq: null },
   };
 
-  type Decision = { asset: AssetResponseDto; category: PhotoReviewCategory } & (
-    { kind: 'trash' } | { kind: 'keep'; removedTags: string[] }
-  );
+  type DeleteState = 'queued' | 'deleting' | 'deleted' | 'cancelled' | 'failed';
+  type KeepDecision = {
+    kind: 'keep';
+    asset: AssetResponseDto;
+    category: PhotoReviewCategory;
+    removedTags: string[];
+  };
+  type TrashDecision = {
+    kind: 'trash';
+    asset: AssetResponseDto;
+    category: PhotoReviewCategory;
+    removedTags: [];
+    deleteState?: DeleteState;
+    deletionPromise?: Promise<void>;
+  };
+  type Decision = KeepDecision | TrashDecision;
 
-  let history: Decision[] = $state([]);
-  let gesture: { id: number; assetId: string; x: number; y: number } | undefined;
+  const batchSize = 100;
+  const queueSize = 20;
+  let queue = $state<AssetResponseDto[]>([]);
+  let history = $state<Decision[]>([]);
   let category: PhotoReviewCategory = $state('blurry');
-  let photos: AssetResponseDto[] = $state([]);
   let tags: TagResponseDto[] = $state([]);
-  let index = $state(0);
   let loading = $state(true);
   let acting = $state(false);
-  const pending = new SvelteSet<string>();
-  let backgroundActions = Promise.resolve();
   let loadFailed = $state(false);
   let exhausted = $state(false);
   let loadedPreview = $state<string>();
   let failedPreview = $state<string>();
   let thumbnailFallback = $state<string>();
+  let pendingCount = $state(0);
+  let gesture: { id: number; assetId: string; x: number; y: number } | undefined;
   let cursor: string | undefined;
-  const seen = new SvelteSet<string>();
-  const heldKeys = new SvelteSet<string>();
+  let deleteTimer: ReturnType<typeof setTimeout> | undefined;
+  // Decisions are plain objects that are mutated in place. They are compared by asset id so the
+  // Svelte state proxies around the history entries cannot break the identity checks.
+  const deleteQueue: TrashDecision[] = [];
+  const seen = new Set<string>();
+  const heldKeys = new Set<string>();
+  const current = $derived(queue[0]);
 
-  const current = $derived(photos[index]);
   const categoryHistory = $derived(history.filter((decision) => decision.category === category));
   const kept = $derived(categoryHistory.filter((decision) => decision.kind === 'keep').length);
   const passed = $derived(categoryHistory.length - kept);
   const hasTags = $derived(tags.some((tag) => categories.some((key) => photoReviewTags[key] === tag.value)));
+  const previewReady = $derived(
+    !!current && loadedPreview === current.id && failedPreview !== current.id && thumbnailFallback !== current.id,
+  );
+  const trashingAllowed = $derived(featureFlagsManager.value.trash && previewReady);
+  const decisionsPending = $derived(pendingCount > 0);
   const owned = (asset: AssetResponseDto) => asset.ownerId === authManager.user.id;
   const tagFor = (key: PhotoReviewCategory) => tags.find((tag) => tag.value === photoReviewTags[key]);
   const button =
     'rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold dark:border-gray-600 disabled:opacity-40';
   const requestOptions = () => ({ signal: AbortSignal.timeout(20_000) });
+
+  const shuffle = (items: AssetResponseDto[]) => {
+    for (let index = items.length - 1; index > 0; index--) {
+      const other = Math.floor(Math.random() * (index + 1));
+      [items[index], items[other]] = [items[other], items[index]];
+    }
+    return items;
+  };
 
   function previewUnavailable(assetId: string, thumbnail: boolean) {
     if (current?.id !== assetId) {
@@ -93,53 +122,54 @@
     return () => clearTimeout(timer);
   });
 
-  async function loadMore() {
+  // Warm up the preview of the next photo so it is ready when a decision advances the queue.
+  $effect(() => {
+    const nextAsset = queue[1];
+    if (typeof window !== 'undefined' && nextAsset) {
+      const image = new Image();
+      image.src = getAssetMediaUrl({ id: nextAsset.id, size: AssetMediaSize.Preview, cacheKey: nextAsset.thumbhash });
+    }
+  });
+
+  async function loadBatch() {
+    if (loading || exhausted) {
+      return;
+    }
     loading = true;
     loadFailed = false;
     try {
-      const tag = tagFor(category);
-      if (!random && !tag) {
-        exhausted = true;
-        return;
-      }
-
-      let fresh: AssetResponseDto[] = [];
-      if (random && !cursor) {
-        const sample = await searchRandom(
-          { randomSearchDto: { filter, size: 80, withStacked: true } },
-          requestOptions(),
-        );
-        fresh = sample.filter((item) => owned(item) && !seen.has(item.id));
-      }
-      while (fresh.length === 0 && !exhausted) {
-        const { assets } = await searchAssets(
-          {
-            metadataSearchDto: {
-              filter: tag ? { ...filter, tagIds: { any: [tag.id] }, isFavorite: { eq: false } } : filter,
-              size: 100,
-              cursor,
-              withStacked: true,
+      const tag = random ? undefined : tagFor(category);
+      while (queue.length < queueSize && !exhausted) {
+        let fresh: AssetResponseDto[] = [];
+        if (random && !cursor) {
+          const sample = await searchRandom(
+            { randomSearchDto: { filter, size: batchSize, withStacked: true } },
+            requestOptions(),
+          );
+          fresh = sample.filter((item) => owned(item) && !seen.has(item.id));
+          exhausted = true;
+        } else {
+          const { assets } = await searchAssets(
+            {
+              metadataSearchDto: {
+                filter: tag ? { ...filter, tagIds: { any: [tag.id] }, isFavorite: { eq: false } } : filter,
+                size: batchSize,
+                cursor,
+                withStacked: true,
+              },
             },
-          },
-          requestOptions(),
-        );
-        const previousCursor = cursor;
-        cursor = assets.nextCursor ?? undefined;
-        fresh = assets.items.filter((item) => owned(item) && !seen.has(item.id));
-        exhausted = !cursor || cursor === previousCursor;
-      }
-      if (random) {
-        for (let index = fresh.length - 1; index > 0; index--) {
-          const other = Math.floor(Math.random() * (index + 1));
-          const candidate = fresh[index];
-          fresh[index] = fresh[other];
-          fresh[other] = candidate;
+            requestOptions(),
+          );
+          const previousCursor = cursor;
+          cursor = assets.nextCursor ?? undefined;
+          fresh = assets.items.filter((item) => owned(item) && !seen.has(item.id));
+          exhausted = !cursor || cursor === previousCursor;
         }
+        for (const item of fresh) {
+          seen.add(item.id);
+        }
+        queue = [...queue, ...(random ? shuffle(fresh) : fresh)];
       }
-      for (const item of fresh) {
-        seen.add(item.id);
-      }
-      photos = [...photos, ...fresh];
     } catch (error) {
       loadFailed = true;
       handleError(error, labels.loadError);
@@ -149,15 +179,15 @@
   }
 
   async function reset() {
-    if (acting || pending.size > 0) {
+    if (acting || decisionsPending) {
       return;
     }
-    index = 0;
-    photos = [];
+    queue = [];
+    history = [];
     seen.clear();
     cursor = undefined;
     exhausted = false;
-    loading = true;
+    loading = false;
     loadFailed = false;
     loadedPreview = undefined;
     failedPreview = undefined;
@@ -167,23 +197,11 @@
         tags = await getAllTags(requestOptions());
       } catch (error) {
         loadFailed = true;
-        loading = false;
         handleError(error, labels.loadError);
         return;
       }
     }
-    await loadMore();
-  }
-
-  async function next() {
-    if (index + 1 >= photos.length && !exhausted) {
-      await loadMore();
-    }
-    if (index + 1 < photos.length) {
-      index++;
-    } else if (exhausted) {
-      index = photos.length;
-    }
+    await loadBatch();
   }
 
   async function putBackTags(assetId: string, ids: string[]) {
@@ -196,66 +214,170 @@
     }
   }
 
-  async function saveDecision(asset: AssetResponseDto, trash: boolean, selectedCategory: PhotoReviewCategory) {
+  async function trashAsset(assetId: string) {
+    try {
+      await deleteAssets({ assetBulkDeleteDto: { ids: [assetId], force: false } }, requestOptions());
+    } catch (error) {
+      // A rejected delete may still have moved the asset to trash; verify before reporting it.
+      const detail = await getAssetInfo({ id: assetId }, requestOptions()).catch(() => undefined);
+      if (!detail?.isTrashed) {
+        throw error;
+      }
+    }
+  }
+
+  // Decision flow taken over from smash or pass: the queue advances synchronously, so the next
+  // photo is on screen right after a decision. The server-side cleanup (trashing or removing the
+  // review tags) runs in the background and only re-queues the photo when it fails.
+  function finishDecision(
+    asset: AssetResponseDto,
+    trash: boolean,
+    selectedCategory: PhotoReviewCategory,
+  ): TrashDecision | KeepDecision {
+    const decision: Decision = trash
+      ? { asset, category: selectedCategory, kind: 'trash', removedTags: [] }
+      : { asset, category: selectedCategory, kind: 'keep', removedTags: [] };
+    history = [...history, decision];
+    queue = queue.slice(1);
+    if (decision.kind === 'trash') {
+      queueDelete(decision);
+    } else {
+      pendingCount++;
+      void saveKeepDecision(decision);
+    }
+    void loadBatch();
+    return decision;
+  }
+
+  async function saveKeepDecision(decision: KeepDecision) {
+    const { asset } = decision;
     const removedTags: string[] = [];
     try {
-      if (trash) {
-        try {
-          await deleteAssets({ assetBulkDeleteDto: { ids: [asset.id], force: false } }, requestOptions());
-        } catch (error) {
-          const detail = await getAssetInfo({ id: asset.id }, requestOptions()).catch(() => undefined);
-          if (!detail?.isTrashed) {
-            throw error;
-          }
+      const detail = await getAssetInfo({ id: asset.id }, requestOptions());
+      const originalTags = new Set(detail.tags?.map(({ id }) => id));
+      for (const key of categories) {
+        const tag = tagFor(key);
+        if (!tag || !originalTags.has(tag.id)) {
+          continue;
         }
-        toastManager.primary($t('moved_to_trash'));
-      } else if (!random) {
-        const detail = await getAssetInfo({ id: asset.id }, requestOptions());
-        const originalTags = new Set(detail.tags?.map(({ id }) => id));
-        for (const key of categories) {
-          const tag = tagFor(key);
-          if (!tag || !originalTags.has(tag.id)) {
-            continue;
-          }
-          const results = await untagAssets({ id: tag.id, bulkIdsDto: { ids: [asset.id] } }, requestOptions());
-          const result = results.find((result) => result.id === asset.id);
-          if (result?.success) {
-            removedTags.push(tag.id);
-          } else if (result?.error !== BulkIdErrorReason.NotFound) {
-            throw new Error('Could not remove the review tag');
-          }
+        const results = await untagAssets({ id: tag.id, bulkIdsDto: { ids: [asset.id] } }, requestOptions());
+        const result = results.find((result) => result.id === asset.id);
+        if (result?.success) {
+          removedTags.push(tag.id);
+        } else if (result?.error !== BulkIdErrorReason.NotFound) {
+          throw new Error('Could not remove the review tag');
         }
       }
-      if (!random) {
-        history = [
-          ...history,
-          trash
-            ? { asset, category: selectedCategory, kind: 'trash' }
-            : { asset, category: selectedCategory, kind: 'keep', removedTags },
-        ];
-      }
-      if ((!random || trash) && !exhausted) {
-        // Removing a saved result shifts the remaining rows of this offset-based search.
-        cursor = undefined;
-      }
+      decision.removedTags = removedTags;
     } catch (error) {
       if (removedTags.length > 0) {
         await putBackTags(asset.id, removedTags).catch((restoreError: unknown) =>
           handleError(restoreError, $t('errors.unable_to_restore_assets')),
         );
       }
-      photos = [...photos, asset];
-      handleError(error, trash ? $t('errors.unable_to_trash_asset') : labels.loadError);
-    } finally {
-      pending.delete(asset.id);
-      if (pending.size === 0 && !current && !loading && !exhausted) {
-        void loadMore();
+      if (history.some((item) => item.asset.id === asset.id)) {
+        history = history.filter((item) => item.asset.id !== asset.id);
+        queue = [asset, ...queue.filter((queued) => queued.id !== asset.id)];
       }
+      handleError(error, labels.loadError);
+    } finally {
+      pendingCount--;
+    }
+  }
+
+  async function flushDeleteQueue() {
+    deleteTimer = undefined;
+    const batch = deleteQueue.splice(0, 10).filter((decision) => decision.deleteState === 'queued');
+    if (batch.length === 0) {
+      return;
+    }
+
+    for (const decision of batch) {
+      decision.deleteState = 'deleting';
+      pendingCount++;
+    }
+
+    const completion = (async () => {
+      try {
+        for (const decision of batch) {
+          await trashAsset(decision.asset.id);
+        }
+        for (const decision of batch) {
+          decision.deleteState = 'deleted';
+        }
+        toastManager.primary($t('moved_to_trash'));
+      } catch (error) {
+        for (const decision of batch) {
+          decision.deleteState = 'failed';
+          if (history.some((item) => item.asset.id === decision.asset.id)) {
+            history = history.filter((item) => item.asset.id !== decision.asset.id);
+            queue = [decision.asset, ...queue.filter((asset) => asset.id !== decision.asset.id)];
+          }
+        }
+        handleError(error, $t('errors.unable_to_trash_asset'));
+      } finally {
+        pendingCount -= batch.length;
+        if (deleteQueue.some((decision) => decision.deleteState === 'queued')) {
+          deleteTimer = setTimeout(() => void flushDeleteQueue(), 100);
+        }
+      }
+    })();
+
+    for (const decision of batch) {
+      decision.deletionPromise = completion;
+    }
+    await completion;
+  }
+
+  function queueDelete(decision: TrashDecision) {
+    decision.deleteState = 'queued';
+    deleteQueue.push(decision);
+    if (!deleteTimer) {
+      deleteTimer = setTimeout(() => void flushDeleteQueue(), 250);
+    }
+  }
+
+  async function undo(decision = categoryHistory.at(-1)) {
+    if (!decision || acting || loading) {
+      return;
+    }
+    acting = true;
+    try {
+      if (decision.kind === 'trash') {
+        if (decision.deleteState === 'queued') {
+          decision.deleteState = 'cancelled';
+          const index = deleteQueue.indexOf(decision);
+          if (index >= 0) {
+            deleteQueue.splice(index, 1);
+          }
+          // The cancelled deletion was the last one: no flush should fire afterwards.
+          if (deleteQueue.length === 0 && deleteTimer) {
+            clearTimeout(deleteTimer);
+            deleteTimer = undefined;
+          }
+        } else if (decision.deleteState === 'deleting') {
+          await decision.deletionPromise;
+          // The flush reassigns the state after awaiting; TS still narrows to 'deleting'.
+          if ((decision.deleteState as DeleteState) === 'deleted') {
+            await restoreAssets({ bulkIdsDto: { ids: [decision.asset.id] } }, requestOptions());
+          }
+        } else if (decision.deleteState === 'deleted') {
+          await restoreAssets({ bulkIdsDto: { ids: [decision.asset.id] } }, requestOptions());
+        }
+      } else if (decision.removedTags.length > 0) {
+        await putBackTags(decision.asset.id, decision.removedTags);
+      }
+      history = history.filter((item) => item.asset.id !== decision.asset.id);
+      queue = [decision.asset, ...queue.filter((asset) => asset.id !== decision.asset.id)];
+    } catch (error) {
+      handleError(error, $t('errors.unable_to_restore_assets'));
+    } finally {
+      acting = false;
     }
   }
 
   async function resolve(asset: AssetResponseDto, trash: boolean) {
-    if (acting || current?.id !== asset.id || pending.has(asset.id) || !owned(asset)) {
+    if (acting || loading || current?.id !== asset.id || !owned(asset)) {
       return;
     }
     if (trash && (!featureFlagsManager.value.trash || loadedPreview !== asset.id || failedPreview === asset.id)) {
@@ -271,37 +393,15 @@
         acting = false;
       }
     }
-
-    const selectedCategory = category;
-    pending.add(asset.id);
-    photos = photos.filter((photo) => photo.id !== asset.id);
-    backgroundActions = backgroundActions.then(() => saveDecision(asset, trash, selectedCategory));
-  }
-
-  async function undo() {
-    const decision = categoryHistory.at(-1);
-    if (!decision || acting || loading || pending.size > 0) {
-      return;
-    }
-    acting = true;
-    try {
-      if (decision.kind === 'trash') {
-        await restoreAssets({ bulkIdsDto: { ids: [decision.asset.id] } }, requestOptions());
-      } else {
-        await putBackTags(decision.asset.id, decision.removedTags);
-      }
-      const insertAt = Math.min(index, photos.length);
-      photos = [
-        ...photos.slice(0, insertAt),
-        decision.asset,
-        ...photos.slice(insertAt).filter((asset) => asset.id !== decision.asset.id),
-      ];
-      index = insertAt;
-      history = history.filter((action) => action !== decision);
-    } catch (error) {
-      handleError(error, $t('errors.unable_to_restore_assets'));
-    } finally {
-      acting = false;
+    const decision = finishDecision(asset, trash, category);
+    if (trash && !random && decision.kind === 'trash') {
+      toastManager.primary(
+        {
+          description: $t('smash_or_pass_moved_to_trash'),
+          button: { label: $t('undo'), color: 'secondary', onclick: () => undo(decision) },
+        },
+        { timeout: 8000 },
+      );
     }
   }
 
@@ -366,14 +466,14 @@
             class:bg-primary={category === key}
             class:text-white={category === key}
             aria-pressed={category === key}
-            disabled={acting || loading || pending.size > 0}
+            disabled={acting || loading || decisionsPending}
             onclick={() => {
               category = key;
               void reset();
             }}>{labels[key]}</button
           >
         {/each}
-        <button type="button" class={button} disabled={acting || loading || pending.size > 0} onclick={reset}
+        <button type="button" class={button} disabled={acting || loading || decisionsPending} onclick={reset}
           >{$t('refresh')}</button
         >
       </div>
@@ -384,8 +484,8 @@
         <button
           type="button"
           class="inline-flex items-center gap-1 rounded-full px-3 py-1 hover:bg-gray-200 disabled:opacity-40 dark:hover:bg-gray-700"
-          disabled={categoryHistory.length === 0 || acting || loading || pending.size > 0}
-          onclick={undo}
+          disabled={categoryHistory.length === 0 || acting || loading || decisionsPending}
+          onclick={() => undo()}
         >
           <Icon icon={mdiBackupRestore} size="18" />
           {$t('undo')}
@@ -436,28 +536,24 @@
       {/key}
       {#if random}
         <div class="flex flex-wrap gap-2">
-          <button type="button" class={button} disabled={acting || loading || index === 0} onclick={() => index--}>
-            {$t('previous')}
-          </button>
-          <button type="button" class={button} disabled={acting || loading} onclick={next}>{$t('next')}</button>
           {#if featureFlagsManager.value.trash}
             <button
               type="button"
               class={[button, 'text-red-700 dark:text-red-300']}
-              disabled={acting || loading || loadedPreview !== current.id || failedPreview === current.id}
+              disabled={acting || loading || !trashingAllowed}
               onclick={() => resolve(current, true)}>{$t('to_trash')}</button
             >
           {/if}
+          <button type="button" class={button} disabled={acting || loading} onclick={() => resolve(current, false)}
+            >{$t('keep')}</button
+          >
         </div>
       {:else}
         <div class="grid grid-cols-2 gap-3">
           <button
             type="button"
-            class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-red-600 px-2 font-semibold text-white shadow-lg transition hover:bg-red-700 disabled:opacity-50 sm:text-lg"
-            disabled={acting ||
-              !featureFlagsManager.value.trash ||
-              loadedPreview !== current.id ||
-              failedPreview === current.id}
+            class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-red-600 px-2 font-semibold text-white shadow-lg transition hover:bg-red-700 active:scale-95 disabled:opacity-50 sm:text-lg"
+            disabled={acting || !trashingAllowed}
             onclick={() => resolve(current, true)}
           >
             <Icon icon={mdiTrashCanOutline} size="24" />
@@ -465,7 +561,7 @@
           </button>
           <button
             type="button"
-            class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-green-700 px-2 font-semibold text-white shadow-lg transition hover:bg-green-800 disabled:opacity-50 sm:text-lg"
+            class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-green-600 px-2 font-semibold text-white shadow-lg transition hover:bg-green-700 active:scale-95 disabled:opacity-50 sm:text-lg"
             disabled={acting}
             onclick={() => resolve(current, false)}
           >
@@ -484,20 +580,17 @@
           >
         </div>
       {/if}
-    {:else if !loading && !loadFailed && pending.size === 0}
+    {:else if !loading && !loadFailed && !decisionsPending}
       <p>{random ? labels.roundDone : hasTags ? labels.empty : labels.unavailable}</p>
-      <div class="flex flex-wrap gap-2">
-        {#if photos.length > 0}
-          <button type="button" class={button} onclick={() => (index = photos.length - 1)}>{$t('previous')}</button>
-        {/if}
-        {#if random}
+      {#if random}
+        <div class="flex flex-wrap gap-2">
           <button type="button" class={button} onclick={reset}>{labels.newRound}</button>
-        {/if}
-      </div>
+        </div>
+      {/if}
     {/if}
     {#if loading}
       <p role="status">{$t('loading')}</p>
-    {:else if pending.size > 0 && !current}
+    {:else if decisionsPending && !current}
       <p role="status">{$t('loading')}</p>
     {:else if loadFailed}
       <button type="button" class={button} onclick={reset}>{$t('retry')}</button>
