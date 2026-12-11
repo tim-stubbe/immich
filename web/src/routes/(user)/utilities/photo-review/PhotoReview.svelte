@@ -394,34 +394,33 @@
     {/if}
 
     {#if current}
-      {const asset = current}
-      {#key asset.id}
+      {#key current.id}
         <figure
           class={random
             ? 'overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700'
             : 'relative overflow-hidden rounded-3xl bg-black shadow-xl'}
           class:touch-pan-y={!random}
           class:select-none={!random}
-          onpointerdown={(event) => handlePointerDown(event, asset)}
-          onpointerup={(event) => handlePointerUp(event, asset)}
+          onpointerdown={(event) => handlePointerDown(event, current)}
+          onpointerup={(event) => handlePointerUp(event, current)}
           onpointercancel={() => (gesture = undefined)}
         >
-          {#if failedPreview === asset.id}
+          {#if failedPreview === current.id}
             <p class="p-4">{labels.previewError}</p>
           {:else}
-            {@const thumbnail = thumbnailFallback === asset.id}
+            {@const thumbnail = thumbnailFallback === current.id}
             {#key thumbnail}
               <img
                 class="max-h-[65dvh] min-h-24 w-full bg-black object-contain"
                 src={getAssetMediaUrl({
-                  id: asset.id,
+                  id: current.id,
                   size: thumbnail ? AssetMediaSize.Thumbnail : AssetMediaSize.Preview,
-                  cacheKey: asset.thumbhash,
+                  cacheKey: current.thumbhash,
                 })}
-                alt={asset.originalFileName}
+                alt={current.originalFileName}
                 draggable={random}
-                onload={() => (loadedPreview = asset.id)}
-                onerror={() => previewUnavailable(asset.id, thumbnail)}
+                onload={() => (loadedPreview = current.id)}
+                onerror={() => previewUnavailable(current.id, thumbnail)}
               />
             {/key}
           {/if}
@@ -430,8 +429,8 @@
               random ? 'text-gray-600 dark:text-gray-300' : 'bg-black/70 text-gray-200'
             }`}
           >
-            <span class="break-all">{asset.originalFileName}</span>
-            <time datetime={asset.fileCreatedAt}>{new Date(asset.fileCreatedAt).toLocaleDateString()}</time>
+            <span class="break-all">{current.originalFileName}</span>
+            <time datetime={current.fileCreatedAt}>{new Date(current.fileCreatedAt).toLocaleDateString()}</time>
           </figcaption>
         </figure>
       {/key}
@@ -445,8 +444,8 @@
             <button
               type="button"
               class={[button, 'text-red-700 dark:text-red-300']}
-              disabled={acting || loading || loadedPreview !== asset.id || failedPreview === asset.id}
-              onclick={() => resolve(asset, true)}>{$t('to_trash')}</button
+              disabled={acting || loading || loadedPreview !== current.id || failedPreview === current.id}
+              onclick={() => resolve(current, true)}>{$t('to_trash')}</button
             >
           {/if}
         </div>
@@ -457,9 +456,9 @@
             class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-red-600 px-2 font-semibold text-white shadow-lg transition hover:bg-red-700 disabled:opacity-50 sm:text-lg"
             disabled={acting ||
               !featureFlagsManager.value.trash ||
-              loadedPreview !== asset.id ||
-              failedPreview === asset.id}
-            onclick={() => resolve(asset, true)}
+              loadedPreview !== current.id ||
+              failedPreview === current.id}
+            onclick={() => resolve(current, true)}
           >
             <Icon icon={mdiTrashCanOutline} size="24" />
             {$t('to_trash')}
@@ -468,7 +467,7 @@
             type="button"
             class="flex min-h-16 items-center justify-center gap-2 rounded-2xl bg-green-700 px-2 font-semibold text-white shadow-lg transition hover:bg-green-800 disabled:opacity-50 sm:text-lg"
             disabled={acting}
-            onclick={() => resolve(asset, false)}
+            onclick={() => resolve(current, false)}
           >
             <Icon icon={mdiHeart} size="24" />
             {$t('keep')}
