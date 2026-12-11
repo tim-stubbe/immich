@@ -38,7 +38,6 @@
   );
 
   let { categories } = data;
-  let hasTags = $derived(data.hasTags);
 
   const onCategoryClick = (category: CategorySuggestion) => {
     goto(Route.search({ tagIds: [category.id] }));
@@ -111,7 +110,7 @@
         {/snippet}
       </SingleGridRow>
     </div>
-  {:else if hasTags}
+  {:else}
     <div class="mt-2 mb-6">
       <EmptyPlaceholder text={$t('explore_categories_empty')} class="mx-auto" />
     </div>

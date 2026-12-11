@@ -18,41 +18,48 @@ export interface CategorySuggestion {
   assetId: string;
 }
 
-const MAX_EVALUATED_TAGS = 24;
+const MAX_EVALUATED_TAGS = 16;
 const MAX_CATEGORIES = 10;
+const CATEGORY_REQUEST_CONCURRENCY = 3;
 
+const loadTagStats = async (tagId: string, tagName: string) => {
+  try {
+    const { assets } = await searchAssets({
+      metadataSearchDto: {
+        tagIds: [tagId],
+        visibility: AssetVisibility.Timeline,
+        page: 1,
+        size: 1,
+      },
+    });
+    const thumbnailAssetId = assets.items[0]?.id;
+    if (!thumbnailAssetId) {
+      return undefined;
+    }
+    return { id: tagId, name: tagName, count: assets.total, assetId: thumbnailAssetId };
+  } catch {
+    return undefined;
+  }
+};
+
+// Limit concurrent requests so loading the explore page does not flood the server.
 const loadCategories = async () => {
   const tags = await getAllTags();
   const evaluated = tags.slice(0, MAX_EVALUATED_TAGS);
+  const stats: (CategorySuggestion | undefined)[] = [];
 
-  const stats = await Promise.all(
-    evaluated.map(async (tag) => {
-      try {
-        const { assets } = await searchAssets({
-          metadataSearchDto: {
-            tagIds: [tag.id],
-            visibility: AssetVisibility.Timeline,
-            page: 1,
-            size: 1,
-          },
-        });
-        const thumbnailAssetId = assets.items[0]?.id;
-        if (!thumbnailAssetId) {
-          return undefined;
-        }
-        return { id: tag.id, name: tag.name, count: assets.total, assetId: thumbnailAssetId };
-      } catch {
-        return undefined;
-      }
-    }),
-  );
+  for (let start = 0; start < evaluated.length; start += CATEGORY_REQUEST_CONCURRENCY) {
+    const batch = evaluated.slice(start, start + CATEGORY_REQUEST_CONCURRENCY);
+    const batchStats = await Promise.all(batch.map((tag) => loadTagStats(tag.id, tag.name)));
+    stats.push(...batchStats);
+  }
 
   const categories = stats
     .filter((category) => category !== undefined)
     .sort((a, b) => b.count - a.count)
     .slice(0, MAX_CATEGORIES);
 
-  return { categories, hasTags: tags.length > 0 };
+  return { categories };
 };
 
 export const load = (async ({ url }) => {
@@ -73,7 +80,6 @@ export const load = (async ({ url }) => {
     people,
     memories: memoryManager.memories,
     categories: categoryData.categories as CategorySuggestion[],
-    hasTags: categoryData.hasTags,
     meta: {
       title: $t('explore'),
     },
