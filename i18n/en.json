@@ -1146,6 +1146,8 @@
   "expired": "Expired",
   "expires_date": "Expires {date}",
   "explore": "Explore",
+  "explore_categories": "Categories",
+  "explore_categories_empty": "Add tags to your photos to see category suggestions here.",
   "explorer": "Explorer",
   "export": "Export",
   "export_as_json": "Export as JSON",
