@@ -6112,6 +6112,59 @@
         "x-immich-state": "Stable"
       }
     },
+    "/categories": {
+      "get": {
+        "description": "Retrieve the smart-search (CLIP) categories shown on the explore page, including cached counts and thumbnails.",
+        "operationId": "getAllCategories",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CategoryResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Retrieve explore categories",
+        "tags": [
+          "Categories"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v1",
+            "state": "Added"
+          },
+          {
+            "version": "v1",
+            "state": "Beta"
+          },
+          {
+            "version": "v2",
+            "state": "Stable"
+          }
+        ],
+        "x-immich-permission": "asset.read",
+        "x-immich-state": "Stable"
+      }
+    },
     "/cluster-groups/requests": {
       "get": {
         "description": "Retrieve the pending requests for the current user to join a cluster group.",
@@ -18631,6 +18684,10 @@
       "description": "A cluster group is a set of users whose faces are clustered together, so that a person can be shared between them."
     },
     {
+      "name": "Categories",
+      "description": "Explore categories derived from smart search (CLIP) over the asset library."
+    },
+    {
       "name": "Config (user)",
       "description": "The system configuration properties that are visible to logged in users."
     },
@@ -22116,6 +22173,65 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "CategoryResponseDto": {
+        "properties": {
+          "count": {
+            "description": "Number of matching assets (may be null when unknown)",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "nullable": true,
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "Whether the category is enabled",
+            "type": "boolean"
+          },
+          "i18nKey": {
+            "description": "Optional i18n key for the display name",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "Category ID",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name",
+            "type": "string"
+          },
+          "query": {
+            "description": "Smart search query (CLIP)",
+            "type": "string"
+          },
+          "sortOrder": {
+            "description": "Sort order",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "thumbnailAssetId": {
+            "description": "Asset ID used as the category thumbnail",
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "Last update date",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "enabled",
+          "id",
+          "name",
+          "query",
+          "sortOrder"
+        ],
         "type": "object"
       },
       "ChangePasswordDto": {
@@ -28250,6 +28366,10 @@
         "properties": {
           "build": {
             "description": "Build identifier",
+            "type": "string"
+          },
+          "buildDate": {
+            "description": "Build date",
             "type": "string"
           },
           "buildImage": {

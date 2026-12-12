@@ -9,6 +9,7 @@
   import Portal from '#lib/elements/Portal.svelte';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import type { ExploreCategory } from '#lib/queries/category.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetMediaUrl, getPeopleThumbnailUrl, memoryLaneTitle } from '#lib/utils.ts';
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
@@ -19,7 +20,6 @@
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
   import type { PageData } from './$types';
-  import type { CategorySuggestion } from './+page.ts';
 
   interface Props {
     data: PageData;
@@ -39,8 +39,8 @@
 
   let { categories } = data;
 
-  const onCategoryClick = (category: CategorySuggestion) => {
-    goto(Route.search({ tagIds: [category.id] }));
+  const onCategoryClick = (category: ExploreCategory) => {
+    void goto(Route.search({ query: category.query }));
   };
 
   let people = $state(data.people.people);
@@ -87,20 +87,23 @@
         {#snippet children({ itemCount })}
           {#each categories.slice(0, itemCount) as category (category.id)}
             <button type="button" class="text-center" onclick={() => onCategoryClick(category)} draggable="false">
-              <div class="@container relative">
+              <div class="@container relative overflow-hidden rounded-xl">
                 <ImageThumbnail
+                  curve
                   shadow
                   url={getAssetMediaUrl({ id: category.assetId, size: AssetMediaSize.Thumbnail })}
-                  altText={category.name}
+                  altText={$t(category.name)}
                   widthStyle="100%"
                 />
                 <div
-                  class="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/40 text-white opacity-0 transition-opacity hover:opacity-100"
+                  class="absolute inset-0 flex items-center justify-center rounded-xl bg-black/40 text-white opacity-0 transition-opacity hover:opacity-100"
                 >
                   <Icon icon={mdiTagOutline} size="24" />
                 </div>
               </div>
-              <p class="mt-2 text-sm font-medium text-ellipsis dark:text-white">{category.name}</p>
+              <p class="mt-2 truncate text-sm font-medium dark:text-white">
+                {$t(category.name)}
+              </p>
               <p class="text-xs text-immich-gray dark:text-immich-dark-gray">
                 {category.count}
                 {$t('photos')}

@@ -36,6 +36,7 @@ import { AlbumUserAuditTable } from 'src/schema/tables/album-user-audit.table.js
 import { AlbumUserTable } from 'src/schema/tables/album-user.table.js';
 import { AlbumTable } from 'src/schema/tables/album.table.js';
 import { ApiKeyTable } from 'src/schema/tables/api-key.table.js';
+import { CategoryTable } from 'src/schema/tables/category.table.js';
 import { AssetAuditTable } from 'src/schema/tables/asset-audit.table.js';
 import { AssetAudioTable, AssetKeyframeTable, AssetVideoTable } from 'src/schema/tables/asset-av.table.js';
 import { AssetEditAuditTable } from 'src/schema/tables/asset-edit-audit.table.js';
@@ -112,6 +113,7 @@ export class ImmichDatabase {
     AlbumUserTable,
     AlbumTable,
     ApiKeyTable,
+    CategoryTable,
     AssetAuditTable,
     AssetEditTable,
     AssetEditAuditTable,
@@ -224,6 +226,8 @@ export interface DB {
   album_user_audit: AlbumUserAuditTable;
 
   api_key: ApiKeyTable;
+
+  category: CategoryTable;
 
   asset: AssetTable;
   asset_audit: AssetAuditTable;
