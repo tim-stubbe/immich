@@ -9,13 +9,14 @@
   import Portal from '#lib/elements/Portal.svelte';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import AllCategoriesModal from '#lib/modals/AllCategoriesModal.svelte';
   import type { ExploreCategory } from '#lib/queries/category.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetMediaUrl, getPeopleThumbnailUrl, memoryLaneTitle } from '#lib/utils.ts';
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import { AssetMediaSize, getAssetInfo, type SearchExploreResponseDto } from '@immich/sdk';
-  import { Icon, ImageCarousel } from '@immich/ui';
+  import { Icon, ImageCarousel, modalManager } from '@immich/ui';
   import { mdiTagOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
@@ -39,8 +40,19 @@
 
   let { categories } = data;
 
+  // Categories shown on the explore page: only those with more than 30 photos.
+  // Categories with 30 or fewer photos are hidden from the main grid and the
+  // "All categories" modal alike.
+  const MIN_CATEGORY_PHOTOS = 30;
+  let visibleCategories = $derived(categories.filter((category) => category.count > MIN_CATEGORY_PHOTOS));
+  let hasMoreCategories = $derived(categories.length > visibleCategories.length);
+
   const onCategoryClick = (category: ExploreCategory) => {
     void goto(Route.search({ query: category.query }));
+  };
+
+  const showAllCategories = () => {
+    void modalManager.show(AllCategoriesModal, { categories: visibleCategories });
   };
 
   let people = $state(data.people.people);
@@ -78,14 +90,24 @@
 <OnEvents {onPersonThumbnailReady} />
 
 <UserPageLayout title={data.meta.title}>
-  {#if categories.length > 0}
+  {#if visibleCategories.length > 0}
     <div class="mt-2 mb-6">
       <div class="flex justify-between">
         <p class="mb-4 font-medium dark:text-immich-dark-fg">{$t('explore_categories')}</p>
+        {#if hasMoreCategories}
+          <button
+            type="button"
+            class="pe-4 text-sm font-medium hover:text-immich-primary dark:text-immich-dark-fg dark:hover:text-immich-dark-primary"
+            onclick={showAllCategories}
+            draggable="false"
+          >
+            {$t('all_categories')}
+          </button>
+        {/if}
       </div>
       <SingleGridRow class="grid grid-flow-col grid-auto-fill-20 gap-x-4 md:grid-auto-fill-28">
         {#snippet children({ itemCount })}
-          {#each categories.slice(0, itemCount) as category (category.id)}
+          {#each visibleCategories.slice(0, itemCount) as category (category.id)}
             <button type="button" class="text-center" onclick={() => onCategoryClick(category)} draggable="false">
               <div class="@container relative overflow-hidden rounded-xl">
                 <ImageThumbnail

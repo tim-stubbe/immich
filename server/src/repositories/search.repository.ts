@@ -336,6 +336,32 @@ export class SearchRepository {
     });
   }
 
+  // Counts assets matching a smart-search embedding within a cosine-distance threshold.
+  // Unlike searchSmart (which returns a paginated top-N), this counts all matches
+  // without a limit, providing an accurate count for category tiles.
+  @GenerateSql({
+    params: [
+      DummyValue.VECTOR,
+      {
+        userIds: [DummyValue.UUID],
+        viewingUserId: DummyValue.UUID,
+        visibility: AssetVisibility.Timeline,
+      },
+      0.6,
+    ],
+  })
+  async searchSmartCount(embedding: string, options: SmartSearchOptions, maxDistance: number): Promise<number> {
+    return this.db.transaction().execute(async (trx) => {
+      await sql`set local vchordrq.probes = ${sql.lit(probes[VectorIndex.Clip])}`.execute(trx);
+      const result = await searchAssetBuilderLegacy(trx, options)
+        .select((qb) => qb.fn.countAll<number>().as('total'))
+        .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
+        .where(sql`(smart_search.embedding <=> ${embedding}) <= ${maxDistance}`)
+        .executeTakeFirstOrThrow();
+      return Number(result.total);
+    });
+  }
+
   @GenerateSql({
     params: [DummyValue.UUID],
   })
