@@ -8,6 +8,11 @@ import { BaseService } from 'src/services/base.service.js';
 import { getMyPartnerIds } from 'src/utils/asset.util.js';
 import { isSmartSearchEnabled } from 'src/utils/misc.js';
 
+// Cosine-distance threshold for a CLIP match. Assets within this distance are
+// considered a match for the category query. This is consistent with the
+// threshold used for face and duplicate detection elsewhere in the codebase.
+const CLIP_DISTANCE_THRESHOLD = 0.6;
+
 @Injectable()
 export class CategoryService extends BaseService {
   private embeddingCache = new LRUMap<string, string>(50);
@@ -73,8 +78,13 @@ export class CategoryService extends BaseService {
       visibility: AssetVisibility.Timeline,
     };
 
-    const { items } = await this.searchRepository.searchSmart({ page: 1, size: 100 }, options);
+    // Count all matching assets within the distance threshold (accurate, not capped at page size).
+    // Separately fetch a thumbnail (top match) for the tile.
+    const [count, { items }] = await Promise.all([
+      this.searchRepository.searchSmartCount(embedding, options, CLIP_DISTANCE_THRESHOLD),
+      this.searchRepository.searchSmart({ page: 1, size: 1 }, options),
+    ]);
     const thumbnailAssetId = items[0]?.id ?? null;
-    return { count: items.length, thumbnailAssetId };
+    return { count, thumbnailAssetId };
   }
 }
