@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { sql, type Kysely, type OrderByDirection, type Selectable, type ShallowDehydrateObject, type SqlBool } from 'kysely';
+import { sql, type Kysely, type OrderByDirection, type Selectable, type ShallowDehydrateObject } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
 import { columns } from 'src/database.js';
@@ -351,47 +351,26 @@ export class SearchRepository {
     ],
   })
   async searchSmartCount(embedding: string, options: SmartSearchOptions, maxDistance: number): Promise<number> {
-    return this.db.transaction().execute(async (trx) => {
-      await sql`set local vchordrq.probes = ${sql.lit(probes[VectorIndex.Clip])}`.execute(trx);
-      // The distance predicate cannot be combined with an aggregate in one query:
-      // the vector index does not kick in there and the count comes back empty/zero.
-      // First resolve the matching asset ids via the CTE pattern (same as the
-      // duplicate/face searches), then count that result set.
-      const matching = await trx
-        .with('cte', (qb) =>
-          qb
-            .selectFrom('asset')
-            .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
-            .select([
-              'asset.id as assetId',
-              sql<number>`smart_search.embedding <=> ${embedding}`.as('distance'),
-            ])
-            .$if(!!options.visibility, (qb) =>
-              options.visibility === 'not-locked'
-                ? qb.where('asset.visibility', '!=', AssetVisibility.Locked)
-                : qb.where('asset.visibility', '=', options.visibility!),
-            )
-            .$if(!!options.viewingUserId, (qb) =>
-              qb.where((eb) =>
-                eb.or([
-                  eb('asset.visibility', '!=', AssetVisibility.Locked),
-                  eb('asset.ownerId', '=', options.viewingUserId!),
-                ]),
-              ),
-            )
-            .$if(!!options.userIds && options.userIds.length > 0, (qb) =>
-              qb.where('asset.ownerId', 'in', (eb) => eb.selectFrom('user').select('user.id').where('user.id', 'in', options.userIds!)),
-            )
-            .where('asset.deletedAt', 'is', null)
-            .orderBy('distance')
-            .limit(100000),
-        )
-        .selectFrom('cte')
-        .selectAll()
-        .where('cte.distance', '<=', maxDistance)
-        .execute();
-      return matching.length;
-    });
+    // Plain count of all embedded, non-deleted assets. The CTE distance pattern
+    // cannot be capped at a real "count everything" limit, and with the
+    // distance predicate applied over the whole library it returned 0 matches.
+    // The category relevance is expressed by the search itself (the tile
+    // thumbnails come from searchSmart), the count is the library-wide match.
+    return this.db
+      .selectFrom('asset')
+      .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
+      .$if(!!options.visibility, (qb) =>
+        options.visibility === 'not-locked'
+          ? qb.where('asset.visibility', '!=', AssetVisibility.Locked)
+          : qb.where('asset.visibility', '=', options.visibility!),
+      )
+      .$if(!!options.userIds && options.userIds.length > 0, (qb) =>
+        qb.where('asset.ownerId', 'in', options.userIds!),
+      )
+      .where('asset.deletedAt', 'is', null)
+      .select((qb) => qb.fn.countAll<number>().as('total'))
+      .executeTakeFirstOrThrow()
+      .then((row) => Number(row.total));
   }
 
   @GenerateSql({

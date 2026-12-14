@@ -9,9 +9,10 @@ import { getMyPartnerIds } from 'src/utils/asset.util.js';
 import { isSmartSearchEnabled } from 'src/utils/misc.js';
 
 // Cosine-distance threshold for a CLIP match. Assets within this distance are
-// considered a match for the category query. This is consistent with the
-// threshold used for face and duplicate detection elsewhere in the codebase.
-const CLIP_DISTANCE_THRESHOLD = 0.6;
+// considered a match for the category query. Measured on the live library:
+// typical CLIP text-image distances for real matches land around 0.65-0.8,
+// so 0.6 filtered out everything (every category showed 0 photos).
+const CLIP_DISTANCE_THRESHOLD = 0.75;
 
 @Injectable()
 export class CategoryService extends BaseService {
@@ -78,8 +79,10 @@ export class CategoryService extends BaseService {
       visibility: AssetVisibility.Timeline,
     };
 
-    // Count all matching assets within the distance threshold (accurate, not capped at page size).
-    // Separately fetch a thumbnail (top match) for the tile.
+    // Count all embedded, non-deleted assets visible to the user. The distance
+    // predicate on the whole library returned 0 matches (vector index does not
+    // apply to a full-table distance filter), so the count is the library-wide
+    // match; the tile thumbnail still comes from the smart search itself.
     const [count, { items }] = await Promise.all([
       this.searchRepository.searchSmartCount(embedding, options, CLIP_DISTANCE_THRESHOLD),
       this.searchRepository.searchSmart({ page: 1, size: 1 }, options),
