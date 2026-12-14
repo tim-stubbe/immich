@@ -353,12 +353,44 @@ export class SearchRepository {
   async searchSmartCount(embedding: string, options: SmartSearchOptions, maxDistance: number): Promise<number> {
     return this.db.transaction().execute(async (trx) => {
       await sql`set local vchordrq.probes = ${sql.lit(probes[VectorIndex.Clip])}`.execute(trx);
-      const result = await searchAssetBuilderLegacy(trx, options)
-        .select((qb) => qb.fn.countAll<number>().as('total'))
-        .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
-        .where(sql<SqlBool>`(smart_search.embedding <=> ${embedding}) <= ${maxDistance}`)
-        .executeTakeFirstOrThrow();
-      return Number(result.total);
+      // The distance predicate cannot be combined with an aggregate in one query:
+      // the vector index does not kick in there and the count comes back empty/zero.
+      // First resolve the matching asset ids via the CTE pattern (same as the
+      // duplicate/face searches), then count that result set.
+      const matching = await trx
+        .with('cte', (qb) =>
+          qb
+            .selectFrom('asset')
+            .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
+            .select([
+              'asset.id as assetId',
+              sql<number>`smart_search.embedding <=> ${embedding}`.as('distance'),
+            ])
+            .$if(!!options.visibility, (qb) =>
+              options.visibility === 'not-locked'
+                ? qb.where('asset.visibility', '!=', AssetVisibility.Locked)
+                : qb.where('asset.visibility', '=', options.visibility!),
+            )
+            .$if(!!options.viewingUserId, (qb) =>
+              qb.where((eb) =>
+                eb.or([
+                  eb('asset.visibility', '!=', AssetVisibility.Locked),
+                  eb('asset.ownerId', '=', options.viewingUserId!),
+                ]),
+              ),
+            )
+            .$if(!!options.userIds && options.userIds.length > 0, (qb) =>
+              qb.where('asset.ownerId', 'in', (eb) => eb.selectFrom('user').select('user.id').where('user.id', 'in', options.userIds!)),
+            )
+            .where('asset.deletedAt', 'is', null)
+            .orderBy('distance')
+            .limit(100000),
+        )
+        .selectFrom('cte')
+        .selectAll()
+        .where('cte.distance', '<=', maxDistance)
+        .execute();
+      return matching.length;
     });
   }
 
