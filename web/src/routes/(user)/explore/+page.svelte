@@ -40,11 +40,15 @@
 
   let { categories } = data;
 
-  // Categories shown on the explore page: only those with more than 30 photos.
-  // Categories with 30 or fewer photos are hidden from the main grid and the
-  // "All categories" modal alike.
-  const MIN_CATEGORY_PHOTOS = 0;
-  let visibleCategories = $derived(categories.filter((category) => category.count >= MIN_CATEGORY_PHOTOS));
+  // Categories shown on the explore page: only those with more than 100 photos,
+  // sorted by photo count (most first). Categories below the threshold are
+  // hidden from the main grid and the "All categories" modal alike.
+  const MIN_CATEGORY_PHOTOS = 100;
+  let visibleCategories = $derived(
+    categories
+      .filter((category) => category.count >= MIN_CATEGORY_PHOTOS)
+      .sort((a, b) => b.count - a.count),
+  );
   let hasMoreCategories = $derived(categories.length > visibleCategories.length);
 
   const onCategoryClick = (category: ExploreCategory) => {
@@ -101,7 +105,7 @@
             onclick={showAllCategories}
             draggable="false"
           >
-            {$t('all_categories')}
+            {$t('all_categories')} ({visibleCategories.length})
           </button>
         {/if}
       </div>
