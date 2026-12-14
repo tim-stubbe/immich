@@ -351,26 +351,40 @@ export class SearchRepository {
     ],
   })
   async searchSmartCount(embedding: string, options: SmartSearchOptions, maxDistance: number): Promise<number> {
-    // Plain count of all embedded, non-deleted assets. The CTE distance pattern
-    // cannot be capped at a real "count everything" limit, and with the
-    // distance predicate applied over the whole library it returned 0 matches.
-    // The category relevance is expressed by the search itself (the tile
-    // thumbnails come from searchSmart), the count is the library-wide match.
-    return this.db
-      .selectFrom('asset')
-      .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
-      .$if(!!options.visibility, (qb) =>
-        options.visibility === 'not-locked'
-          ? qb.where('asset.visibility', '!=', AssetVisibility.Locked)
-          : qb.where('asset.visibility', '=', options.visibility!),
-      )
-      .$if(!!options.userIds && options.userIds.length > 0, (qb) =>
-        qb.where('asset.ownerId', 'in', options.userIds!),
-      )
-      .where('asset.deletedAt', 'is', null)
-      .select((qb) => qb.fn.countAll<number>().as('total'))
-      .executeTakeFirstOrThrow()
-      .then((row) => Number(row.total));
+    // The duplicate/face-search CTE pattern, applied to a category query:
+    // resolve all embedded assets with their CLIP distance (index-friendly
+    // ORDER BY), then count those within the distance threshold. The plain
+    // aggregate-with-distance-where returned 0; this pattern is the one the
+    // codebase itself uses for distance filtering.
+    return this.db.transaction().execute(async (trx) => {
+      await sql`set local vchordrq.probes = ${sql.lit(probes[VectorIndex.Clip])}`.execute(trx);
+      const result = await trx
+        .with('cte', (qb) =>
+          qb
+            .selectFrom('asset')
+            .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
+            .select([
+              'asset.id as assetId',
+              sql<number>`smart_search.embedding <=> ${embedding}`.as('distance'),
+            ])
+            .$if(!!options.visibility, (qb) =>
+              options.visibility === 'not-locked'
+                ? qb.where('asset.visibility', '!=', AssetVisibility.Locked)
+                : qb.where('asset.visibility', '=', options.visibility!),
+            )
+            .$if(!!options.userIds && options.userIds.length > 0, (qb) =>
+              qb.where('asset.ownerId', 'in', options.userIds!),
+            )
+            .where('asset.deletedAt', 'is', null)
+            .orderBy('distance')
+            .limit(200000),
+        )
+        .selectFrom('cte')
+        .select((qb) => qb.fn.countAll<number>().as('total'))
+        .where('cte.distance', '<=', maxDistance)
+        .executeTakeFirstOrThrow();
+      return Number(result.total);
+    });
   }
 
   @GenerateSql({
