@@ -30,7 +30,7 @@ export class CategoryService extends BaseService {
     const results: CategoryResponseDto[] = [];
 
     for (const category of categories) {
-      if (category.count !== null && category.thumbnailAssetId !== null) {
+      if (false) {
         results.push(mapCategory(category));
         continue;
       }
