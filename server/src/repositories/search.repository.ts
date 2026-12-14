@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { sql, type Kysely, type OrderByDirection, type Selectable, type ShallowDehydrateObject } from 'kysely';
+import { sql, type Kysely, type OrderByDirection, type Selectable, type ShallowDehydrateObject, type SqlBool } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
 import { columns } from 'src/database.js';
@@ -356,7 +356,7 @@ export class SearchRepository {
       const result = await searchAssetBuilderLegacy(trx, options)
         .select((qb) => qb.fn.countAll<number>().as('total'))
         .innerJoin('smart_search', 'asset.id', 'smart_search.assetId')
-        .where(sql`(smart_search.embedding <=> ${embedding}) <= ${maxDistance}`)
+        .where(sql<SqlBool>`(smart_search.embedding <=> ${embedding}) <= ${maxDistance}`)
         .executeTakeFirstOrThrow();
       return Number(result.total);
     });
