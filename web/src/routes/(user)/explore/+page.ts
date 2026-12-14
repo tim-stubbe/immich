@@ -21,7 +21,7 @@ export const load = (async ({ url }) => {
   const [explore, people, categories] = await Promise.all([
     getExploreData(),
     getAllPeople({ withHidden: false }),
-    smartSearchEnabled ? queryClient.query(getExploreCategoriesQuery()) : Promise.resolve([]),
+    queryClient.query(getExploreCategoriesQuery()),
     memoryManager.refresh(),
   ]);
   const $t = await getFormatter();
