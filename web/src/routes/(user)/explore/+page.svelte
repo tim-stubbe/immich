@@ -43,7 +43,7 @@
   // Categories shown on the explore page: only those with more than 30 photos.
   // Categories with 30 or fewer photos are hidden from the main grid and the
   // "All categories" modal alike.
-  const MIN_CATEGORY_PHOTOS = 30;
+  const MIN_CATEGORY_PHOTOS = 0;
   let visibleCategories = $derived(categories.filter((category) => category.count >= MIN_CATEGORY_PHOTOS));
   let hasMoreCategories = $derived(categories.length > visibleCategories.length);
 
