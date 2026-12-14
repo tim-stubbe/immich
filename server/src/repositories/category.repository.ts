@@ -18,4 +18,27 @@ export class CategoryRepository {
       .where('id', '=', id)
       .executeTakeFirst();
   }
+
+  async ensureSeeded(
+    curated: { name: string; query: string; sortOrder: number; i18nKey?: string }[],
+  ) {
+    const existing = await this.db.selectFrom('category').select('query').execute();
+    const existingQueries = new Set(existing.map((row) => row.query.toLowerCase()));
+    const missing = curated.filter((cat) => !existingQueries.has(cat.query.toLowerCase()));
+    if (missing.length === 0) {
+      return;
+    }
+    await this.db
+      .insertInto('category')
+      .values(
+        missing.map((cat) => ({
+          name: cat.name,
+          query: cat.query,
+          sortOrder: cat.sortOrder,
+          enabled: true,
+          i18nKey: cat.i18nKey ?? null,
+        })),
+      )
+      .execute();
+  }
 }

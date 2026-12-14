@@ -8,6 +8,34 @@ import { BaseService } from 'src/services/base.service.js';
 import { getMyPartnerIds } from 'src/utils/asset.util.js';
 import { isSmartSearchEnabled } from 'src/utils/misc.js';
 
+// Curated smart-search categories. These are the base set that is always
+// available. Categories can be added at runtime via the API; this list is only
+// the seed. The query sent to CLIP is the search term for the smart search.
+const CURATED_CATEGORIES = [
+  { name: 'Auto', query: 'car', sortOrder: 1, i18nKey: 'explore_category_car' },
+  { name: 'Essen', query: 'food', sortOrder: 2, i18nKey: 'explore_category_food' },
+  { name: 'Natur', query: 'nature', sortOrder: 3, i18nKey: 'explore_category_nature' },
+  { name: 'Tiere', query: 'animals', sortOrder: 4, i18nKey: 'explore_category_animals' },
+  { name: 'Menschen', query: 'people', sortOrder: 5, i18nKey: 'explore_category_people' },
+  { name: 'Architektur', query: 'architecture', sortOrder: 6, i18nKey: 'explore_category_architecture' },
+  { name: 'Sport', query: 'sport', sortOrder: 7, i18nKey: 'explore_category_sport' },
+  { name: 'Reisen', query: 'travel', sortOrder: 8, i18nKey: 'explore_category_travel' },
+  { name: 'Wasser', query: 'water', sortOrder: 9, i18nKey: 'explore_category_water' },
+  { name: 'Himmel', query: 'sky', sortOrder: 10, i18nKey: 'explore_category_sky' },
+  // Additional popular categories so the explore page is not limited to the
+  // original ten.
+  { name: 'Fahrrad', query: 'bicycle', sortOrder: 11, i18nKey: 'explore_category_bicycle' },
+  { name: 'Bier', query: 'beer', sortOrder: 12, i18nKey: 'explore_category_beer' },
+  { name: 'Blumen', query: 'flower', sortOrder: 13, i18nKey: 'explore_category_flower' },
+  { name: 'Esszimmer', query: 'dining room', sortOrder: 14, i18nKey: 'explore_category_dining_room' },
+  { name: 'Berge', query: 'mountain', sortOrder: 15, i18nKey: 'explore_category_mountain' },
+  { name: 'Sonnenaufgang', query: 'sunrise', sortOrder: 16, i18nKey: 'explore_category_sunrise' },
+  { name: 'Stadt', query: 'city', sortOrder: 17, i18nKey: 'explore_category_city' },
+  { name: 'Straßen', query: 'street', sortOrder: 18, i18nKey: 'explore_category_street' },
+  { name: 'Kinder', query: 'children', sortOrder: 19, i18nKey: 'explore_category_children' },
+  { name: 'Hunde', query: 'dog', sortOrder: 20, i18nKey: 'explore_category_dog' },
+];
+
 // Cosine-distance threshold for a CLIP match. Assets within this distance are
 // considered a match for the category query. Measured on the live library:
 // typical CLIP text-image distances for real matches land around 0.65-0.8,
@@ -27,15 +55,14 @@ export class CategoryService extends BaseService {
       return categories.map((category) => mapCategory(category));
     }
 
+    // Ensure the curated categories exist in the database. New curated
+    // categories are added here without requiring a fresh migration.
+    await this.categoryRepository.ensureSeeded(CURATED_CATEGORIES);
+
     const categories = await this.categoryRepository.getAll();
     const results: CategoryResponseDto[] = [];
 
     for (const category of categories) {
-      if (false) {
-        results.push(mapCategory(category));
-        continue;
-      }
-
       try {
         const { count, thumbnailAssetId } = await this.searchCategory(auth, category.query, machineLearning);
         if (thumbnailAssetId) {
